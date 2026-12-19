@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Connect Four</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; width: 100%; overflow: hidden; background: #140e20; color: #f5f3ff; font-family: system-ui, sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 14px; user-select: none; }
+    .top { width: min(460px, 100%); display: flex; justify-content: space-between; align-items: center; font-size: 14px; font-weight: 700; }
+    .board { width: min(460px, 100%, calc((100vh - 110px) * 1.16)); aspect-ratio: 7 / 6; background: #2d1b54; border-radius: 14px; padding: 10px; display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; border: 2px solid #5b21b6; }
+    .cell { border: 0; border-radius: 50%; background: #140e20; cursor: pointer; transition: transform 0.1s ease, background 0.15s ease; }
+    .cell:hover:not(:disabled) { transform: scale(1.06); }
+    .cell.r { background: #f43f5e; box-shadow: inset 0 -3px 0 rgba(0,0,0,0.28); }
+    .cell.p { background: #a855f7; box-shadow: inset 0 -3px 0 rgba(0,0,0,0.28); }
+    button.btn { border: 1px solid #5b21b6; background: #1e1333; color: #f5f3ff; border-radius: 8px; padding: 6px 12px; font-size: 12px; font-weight: 600; cursor: pointer; }
+    button.btn.active { background: #a855f7; border-color: #a855f7; color: #fff; }
+  </style>
+</head>
+<body>
+  <div class="top">
+    <span id="status">Red's turn</span>
+    <div style="display:flex;gap:6px;">
+      <button id="cpuBtn" class="btn active" type="button">vs CPU</button>
+      <button id="pvpBtn" class="btn" type="button">2 Players</button>
+      <button id="resetBtn" class="btn" type="button">Reset</button>
+    </div>
+  </div>
+  <div id="board" class="board"></div>
+  <script>
+    const R = 6, C = 7;
+    const boardEl = document.getElementById('board');
+    const statusEl = document.getElementById('status');
+    let grid, turn, done, vsCpu = true;
+    function checkWin(g, player) {
+      const dirs = [[0,1],[1,0],[1,1],[1,-1]];
+      for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) {
+        if (g[r][c] !== player) continue;
+        for (const [dr, dc] of dirs) {
+          let ok = true;
+          for (let i = 1; i < 4; i++) {
+            const nr = r + dr*i, nc = c + dc*i;
+            if (nr < 0 || nr >= R || nc < 0 || nc >= C || g[nr][nc] !== player) { ok = false; break; }
+          }
+          if (ok) return true;
+        }
+      }
+      return false;
+    }
+    function dropRow(c) {
+      for (let r = R - 1; r >= 0; r--) if (!grid[r][c]) return r;
+      return -1;
+    }
+    function play(c) {
+      if (done) return;
+      const r = dropRow(c);
+      if (r < 0) return;
+      grid[r][c] = turn;
+      if (checkWin(grid, turn)) {
+        done = true; statusEl.textContent = turn === 'r' ? 'Red wins!' : 'Purple wins!';
+      } else if (grid[0].every(Boolean)) {
+        done = true; statusEl.textContent = 'Draw!';
+      } else {
+        turn = turn === 'r' ? 'p' : 'r';
+        statusEl.textContent = turn === 'r' ? "Red's turn" : "Purple's turn";
+        if (vsCpu && turn === 'p') setTimeout(cpuMove, 260);
+      }
+      render();
+    }
+    function cpuMove() {
+      if (done) return;
+      const valid = [...Array(C).keys()].filter((c) => dropRow(c) >= 0);
+      if (!valid.length) return;
+      for (const p of ['p', 'r']) {
+        for (const c of valid) {
+          const r = dropRow(c); grid[r][c] = p;
+          const win = checkWin(grid, p); grid[r][c] = '';
+          if (win) { play(c); return; }
+        }
+      }
+      play(valid.includes(3) ? 3 : valid[Math.floor(Math.random() * valid.length)]);
+    }
+    function render() {
+      boardEl.innerHTML = '';
+      for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) {
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'cell ' + grid[r][c];
+        b.disabled = done || (vsCpu && turn === 'p');
+        b.setAttribute('aria-label', `Column ${c + 1}`);
+        b.addEventListener('click', () => play(c));
+        boardEl.appendChild(b);
+      }
+    }
+    function reset() {
+      grid = Array.from({ length: R }, () => Array(C).fill(''));
+      turn = 'r'; done = false; statusEl.textContent = "Red's turn"; render();
+    }
+    document.getElementById('cpuBtn').onclick = () => { vsCpu = true; cpuBtn.classList.add('active'); pvpBtn.classList.remove('active'); reset(); };
+    document.getElementById('pvpBtn').onclick = () => { vsCpu = false; pvpBtn.classList.add('active'); cpuBtn.classList.remove('active'); reset(); };
+    document.getElementById('resetBtn').onclick = reset;
+    reset();
+  </script>
+</body>
+</html>

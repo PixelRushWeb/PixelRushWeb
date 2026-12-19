@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Block Stack</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      height: 100%;
+      width: 100%;
+      overflow: hidden;
+      background: #f3f1ec;
+      color: #1e293b;
+      font-family: system-ui, -apple-system, sans-serif;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 20px;
+      padding: 14px;
+      user-select: none;
+    }
+    .stage {
+      position: relative;
+      height: min(500px, calc(100vh - 30px));
+      aspect-ratio: 10 / 20;
+      background: #faf8f3;
+      border: 2px solid #cbd5e1;
+      border-radius: 10px;
+      overflow: hidden;
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+    }
+    canvas { width: 100%; height: 100%; display: block; }
+    .side {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      min-width: 120px;
+    }
+    .stat { font-size: 12px; color: #64748b; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .stat strong { display: block; font-size: 22px; color: #0f172a; margin-top: 2px; }
+    .controls { font-size: 12px; color: #64748b; line-height: 1.5; }
+    button {
+      border: 0;
+      border-radius: 8px;
+      background: #2563eb;
+      color: #fff;
+      font-weight: 600;
+      font-size: 13px;
+      padding: 9px 16px;
+      cursor: pointer;
+    }
+    button:hover { background: #1d4ed8; }
+    .overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(250, 248, 243, 0.92);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      text-align: center;
+      padding: 16px;
+    }
+    .overlay.hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="stage">
+    <canvas id="game" width="240" height="480"></canvas>
+    <div id="overlay" class="overlay">
+      <h2 id="title" style="font-size:22px;color:#0f172a;">Block Stack</h2>
+      <p id="desc" style="font-size:13px;color:#475569;">Clear rows before the stack hits the top.</p>
+      <button id="startBtn" type="button">Start Game</button>
+    </div>
+  </div>
+  <div class="side">
+    <div class="stat">Score<strong id="score">0</strong></div>
+    <div class="stat">Lines<strong id="lines">0</strong></div>
+    <div class="stat">Level<strong id="level">1</strong></div>
+    <button id="restartBtn" type="button">Restart</button>
+    <div class="controls">
+      Left / Right: Move<br/>
+      Up: Rotate<br/>
+      Down: Soft drop<br/>
+      Space: Hard drop
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+    const scoreEl = document.getElementById('score');
+    const linesEl = document.getElementById('lines');
+    const levelEl = document.getElementById('level');
+    const overlay = document.getElementById('overlay');
+    const titleEl = document.getElementById('title');
+    const descEl = document.getElementById('desc');
+    const startBtn = document.getElementById('startBtn');
+    const restartBtn = document.getElementById('restartBtn');
+
+    const COLS = 10, ROWS = 20, SZ = 24;
+    const COLORS = [null, '#2563eb', '#d97706', '#0f766e', '#e84c2b', '#475569', '#0284c7', '#65a30d'];
+    const SHAPES = [
+      [],
+      [[1,1,1,1]],
+      [[2,2],[2,2]],
+      [[0,3,0],[3,3,3]],
+      [[4,0,0],[4,4,4]],
+      [[0,0,5],[5,5,5]],
+      [[6,6,0],[0,6,6]],
+      [[0,7,7],[7,7,0]],
+    ];
+
+    let board = [], piece = null, score = 0, lines = 0, level = 1;
+    let running = false, dropTimer = null;
+
+    function newBoard() { return Array.from({ length: ROWS }, () => Array(COLS).fill(0)); }
+    function spawn() {
+      const id = 1 + Math.floor(Math.random() * 7);
+      const shape = SHAPES[id].map((r) => [...r]);
+      piece = { shape, x: Math.floor((COLS - shape[0].length) / 2), y: 0 };
+      if (collides(piece.shape, piece.x, piece.y)) {
+        running = false;
+        clearInterval(dropTimer);
+        titleEl.textContent = 'Game Over';
+        descEl.textContent = `Score: ${score} · ${lines} lines`;
+        startBtn.textContent = 'Play Again';
+        overlay.classList.remove('hidden');
+      }
+    }
+
+    function collides(shape, px, py) {
+      for (let r = 0; r < shape.length; r++) {
+        for (let c = 0; c < shape[r].length; c++) {
+          if (!shape[r][c]) continue;
+          const x = px + c, y = py + r;
+          if (x < 0 || x >= COLS || y >= ROWS) return true;
+          if (y >= 0 && board[y][x]) return true;
+        }
+      }
+      return false;
+    }
+
+    function merge() {
+      piece.shape.forEach((row, r) => {
+        row.forEach((v, c) => {
+          if (v && piece.y + r >= 0) board[piece.y + r][piece.x + c] = v;
+        });
+      });
+      let cleared = 0;
+      for (let r = ROWS - 1; r >= 0; r--) {
+        if (board[r].every((v) => v > 0)) {
+          board.splice(r, 1);
+          board.unshift(Array(COLS).fill(0));
+          cleared++;
+          r++;
+        }
+      }
+      if (cleared) {
+        lines += cleared;
+        score += [0, 100, 300, 500, 800][cleared] * level;
+        level = 1 + Math.floor(lines / 8);
+        updateHud();
+        restartLoop();
+      }
+      spawn();
+    }
+
+    function drop() {
+      if (!running) return;
+      if (!collides(piece.shape, piece.x, piece.y + 1)) piece.y++;
+      else merge();
+      draw();
+    }
+
+    function rotate() {
+      const s = piece.shape;
+      const rot = s[0].map((_, c) => s.map((r) => r[c]).reverse());
+      if (!collides(rot, piece.x, piece.y)) piece.shape = rot;
+      else if (!collides(rot, piece.x - 1, piece.y)) { piece.shape = rot; piece.x -= 1; }
+      else if (!collides(rot, piece.x + 1, piece.y)) { piece.shape = rot; piece.x += 1; }
+    }
+
+    function restartLoop() {
+      if (dropTimer) clearInterval(dropTimer);
+      dropTimer = setInterval(drop, Math.max(120, 620 - (level - 1) * 55));
+    }
+
+    function updateHud() {
+      scoreEl.textContent = String(score);
+      linesEl.textContent = String(lines);
+      levelEl.textContent = String(level);
+    }
+
+    function start() {
+      board = newBoard();
+      score = 0; lines = 0; level = 1;
+      updateHud();
+      running = true;
+      overlay.classList.add('hidden');
+      spawn();
+      restartLoop();
+      draw();
+    }
+
+    function drawCell(x, y, id) {
+      ctx.fillStyle = COLORS[id];
+      ctx.beginPath();
+      ctx.roundRect(x * SZ + 1, y * SZ + 1, SZ - 2, SZ - 2, 4);
+      ctx.fill();
+    }
+
+    function draw() {
+      ctx.fillStyle = '#faf8f3';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.strokeStyle = '#ece7dc';
+      ctx.lineWidth = 1;
+      for (let x = 1; x < COLS; x++) {
+        ctx.beginPath(); ctx.moveTo(x * SZ, 0); ctx.lineTo(x * SZ, canvas.height); ctx.stroke();
+      }
+      for (let y = 1; y < ROWS; y++) {
+        ctx.beginPath(); ctx.moveTo(0, y * SZ); ctx.lineTo(canvas.width, y * SZ); ctx.stroke();
+      }
+      board.forEach((row, r) => row.forEach((v, c) => { if (v) drawCell(c, r, v); }));
+      if (piece) {
+        piece.shape.forEach((row, r) => row.forEach((v, c) => { if (v) drawCell(piece.x + c, piece.y + r, v); }));
+      }
+    }
+
+    window.addEventListener('keydown', (e) => {
+      if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', ' '].includes(e.key)) e.preventDefault();
+      if (!running) {
+        if (e.key === ' ') start();
+        return;
+      }
+      if (e.key === 'ArrowLeft' && !collides(piece.shape, piece.x - 1, piece.y)) piece.x--;
+      if (e.key === 'ArrowRight' && !collides(piece.shape, piece.x + 1, piece.y)) piece.x++;
+      if (e.key === 'ArrowDown') drop();
+      if (e.key === 'ArrowUp') rotate();
+      if (e.key === ' ') {
+        while (!collides(piece.shape, piece.x, piece.y + 1)) piece.y++;
+        merge();
+      }
+      draw();
+    });
+
+    startBtn.addEventListener('click', start);
+    restartBtn.addEventListener('click', start);
+    board = newBoard();
+    draw();
+  </script>
+</body>
+</html>

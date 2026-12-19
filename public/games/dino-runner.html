@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pixel Runner</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; width: 100%; overflow: hidden; background: #140d21; color: #f5f3ff; font-family: system-ui, sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 14px; user-select: none; }
+    .hud { width: 100%; max-width: 680px; display: flex; justify-content: space-between; font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .stage { position: relative; width: min(680px, 100%, calc((100vh - 90px) * 2.2)); aspect-ratio: 680 / 300; border: 2px solid #4c1d95; border-radius: 10px; overflow: hidden; background: #1e1333; }
+    canvas { width: 100%; height: 100%; display: block; cursor: pointer; }
+    .overlay { position: absolute; inset: 0; background: rgba(20, 13, 33, 0.85); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; text-align: center; }
+    .overlay.hidden { display: none; }
+    button { border: 0; border-radius: 8px; background: linear-gradient(135deg, #a855f7, #f43f5e); color: #fff; font-weight: 700; font-size: 14px; padding: 9px 22px; cursor: pointer; }
+    .hint { font-size: 12px; color: #a78bfa; }
+  </style>
+</head>
+<body>
+  <div class="hud">
+    <span>Score: <strong id="score" style="color:#f43f5e;">0</strong></span>
+    <span>Best: <strong id="best" style="color:#c084fc;">0</strong></span>
+  </div>
+  <div class="stage">
+    <canvas id="game" width="680" height="300"></canvas>
+    <div id="overlay" class="overlay">
+      <h1 id="title" style="font-size:28px;">Pixel Runner</h1>
+      <p id="desc" style="font-size:13px;color:#cbd5e1;">Jump over crimson spikes and survive as speed climbs.</p>
+      <button id="startBtn" type="button">Start Run</button>
+    </div>
+  </div>
+  <div class="hint">Space, Up arrow, or tap to jump</div>
+  <script>
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+    const scoreEl = document.getElementById('score');
+    const bestEl = document.getElementById('best');
+    const overlay = document.getElementById('overlay');
+    const titleEl = document.getElementById('title');
+    const descEl = document.getElementById('desc');
+    const startBtn = document.getElementById('startBtn');
+    const W = 680, H = 300, GROUND = 248;
+    const readBest = () => { try { return Number(localStorage.getItem('pr_runner_best') || 0); } catch { return 0; } };
+    const writeBest = (v) => { try { localStorage.setItem('pr_runner_best', String(v)); } catch {} };
+    let player = { x: 82, y: GROUND - 36, w: 30, h: 36, vy: 0, onGround: true };
+    let obstacles = [], speed = 6, score = 0, best = readBest(), running = false, spawnT = 0, raf = null;
+    bestEl.textContent = String(best);
+    function start() {
+      player = { x: 82, y: GROUND - 36, w: 30, h: 36, vy: 0, onGround: true };
+      obstacles = []; speed = 6; score = 0; spawnT = 50; running = true;
+      overlay.classList.add('hidden');
+      if (raf) cancelAnimationFrame(raf);
+      loop();
+    }
+    function jump() {
+      if (!running) { start(); return; }
+      if (player.onGround) { player.vy = -12.6; player.onGround = false; }
+    }
+    function end() {
+      running = false;
+      const pts = Math.floor(score);
+      if (pts > best) { best = pts; writeBest(best); bestEl.textContent = String(best); }
+      titleEl.textContent = 'Run Over';
+      descEl.textContent = `Distance: ${pts} · Best: ${best}`;
+      startBtn.textContent = 'Run Again';
+      overlay.classList.remove('hidden');
+    }
+    function loop() {
+      if (!running) return;
+      score += 0.16 * (speed / 6);
+      speed = Math.min(13, 6 + score / 280);
+      scoreEl.textContent = String(Math.floor(score));
+      player.vy += 0.68;
+      player.y += player.vy;
+      if (player.y >= GROUND - player.h) { player.y = GROUND - player.h; player.vy = 0; player.onGround = true; }
+      spawnT--;
+      if (spawnT <= 0) {
+        const h = 28 + Math.random() * 28;
+        obstacles.push({ x: W + 20, y: GROUND - h, w: 22 + Math.random() * 14, h });
+        spawnT = Math.max(42, 92 - speed * 3 + Math.random() * 32);
+      }
+      for (const o of obstacles) {
+        o.x -= speed;
+        if (player.x + player.w - 4 > o.x && player.x + 4 < o.x + o.w && player.y + player.h - 4 > o.y) { draw(); end(); return; }
+      }
+      obstacles = obstacles.filter((o) => o.x + o.w > -20);
+      draw();
+      raf = requestAnimationFrame(loop);
+    }
+    function draw() {
+      ctx.fillStyle = '#1e1333'; ctx.fillRect(0, 0, W, H);
+      ctx.strokeStyle = '#3b2466'; ctx.lineWidth = 1;
+      for (let x = 0; x < W; x += 40) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, GROUND); ctx.stroke(); }
+      ctx.fillStyle = '#a855f7'; ctx.fillRect(0, GROUND, W, 3);
+      ctx.fillStyle = '#120a21'; ctx.fillRect(0, GROUND + 3, W, H - GROUND);
+      ctx.fillStyle = '#f5f3ff';
+      ctx.beginPath(); ctx.roundRect(player.x, player.y, player.w, player.h, 6); ctx.fill();
+      ctx.fillStyle = '#a855f7'; ctx.fillRect(player.x + 18, player.y + 8, 7, 7);
+      obstacles.forEach((o) => {
+        ctx.fillStyle = '#f43f5e';
+        ctx.beginPath(); ctx.roundRect(o.x, o.y, o.w, o.h, [6, 6, 0, 0]); ctx.fill();
+      });
+    }
+    canvas.addEventListener('pointerdown', jump);
+    window.addEventListener('keydown', (e) => { if (e.key === ' ' || e.key === 'ArrowUp') { e.preventDefault(); jump(); } });
+    startBtn.addEventListener('click', start);
+    draw();
+  </script>
+</body>
+</html>

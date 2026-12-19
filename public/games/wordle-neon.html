@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+<title>Word Blitz — PixelRush</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: radial-gradient(circle at 50% 10%, #240c45, #0a0414 68%);
+    color: #f8f5ff;
+    font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+    display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+    padding: 16px 12px 14px;
+    user-select: none;
+  }
+  .top {
+    width: 100%; max-width: 500px;
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  h1 {
+    font-size: 22px; font-weight: 900; letter-spacing: 0.06em;
+    background: linear-gradient(90deg, #c084fc, #f43f5e);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+  .stats { display: flex; gap: 10px; font-size: 12px; font-weight: 800; color: #cbbde2; }
+  .stats span { color: #f43f5e; margin-left: 4px; }
+  .toast {
+    min-height: 28px; padding: 4px 14px; border-radius: 99px;
+    font-size: 13px; font-weight: 800; color: #fff;
+    background: rgba(168, 85, 247, 0.25); border: 1px solid rgba(192,132,252,0.45);
+    opacity: 0; transition: opacity 0.2s ease;
+  }
+  .toast.show { opacity: 1; }
+  .board {
+    display: grid; grid-template-rows: repeat(6, 1fr); gap: 7px;
+    margin: 8px 0;
+  }
+  .row { display: grid; grid-template-columns: repeat(5, 1fr); gap: 7px; }
+  .tile {
+    width: 52px; height: 52px;
+    display: grid; place-items: center;
+    font-size: 24px; font-weight: 900; letter-spacing: 0.04em;
+    border-radius: 10px;
+    background: rgba(20, 11, 38, 0.85);
+    border: 2px solid rgba(168, 85, 247, 0.35);
+    transition: transform 0.14s ease, background 0.25s ease, border-color 0.25s ease;
+  }
+  .tile.filled { border-color: #c084fc; transform: scale(1.04); }
+  .tile.correct { background: #16a34a; border-color: #4ade80; color: #fff; }
+  .tile.present { background: #b45309; border-color: #fbbf24; color: #fff; }
+  .tile.absent { background: #271a3d; border-color: #3f2b61; color: #9c8bb8; }
+  .kb { display: flex; flex-direction: column; gap: 6px; width: 100%; max-width: 500px; }
+  .kb-row { display: flex; justify-content: center; gap: 5px; }
+  .key {
+    flex: 1; min-width: 26px; max-width: 44px; height: 42px;
+    border: 0; border-radius: 8px; cursor: pointer;
+    background: rgba(45, 24, 78, 0.9); color: #f8f5ff;
+    font-size: 12px; font-weight: 800;
+    transition: background 0.15s ease, transform 0.08s ease;
+  }
+  .key.wide { max-width: 68px; flex: 1.5; background: rgba(124, 58, 237, 0.72); }
+  .key:active { transform: scale(0.95); }
+  .key.correct { background: #16a34a; }
+  .key.present { background: #b45309; }
+  .key.absent { background: #1e1430; color: #6f5f8c; }
+  .new-btn {
+    margin-top: 6px; padding: 8px 18px; border-radius: 10px; border: 0; cursor: pointer;
+    background: linear-gradient(135deg, #9333ea, #e11d48); color: #fff;
+    font-size: 13px; font-weight: 800; letter-spacing: 0.04em;
+    display: none;
+  }
+  .new-btn.show { display: inline-block; }
+  @media (max-height: 600px) {
+    .tile { width: 42px; height: 42px; font-size: 20px; }
+    .key { height: 34px; }
+  }
+</style>
+</head>
+<body>
+  <div class="top">
+    <h1>WORD BLITZ</h1>
+    <div class="stats">
+      <div>WINS<span id="winsVal">0</span></div>
+      <div>STREAK<span id="streakVal">0</span></div>
+    </div>
+  </div>
+  <div class="toast" id="toast">Guess the 5-letter word</div>
+  <div class="board" id="board"></div>
+  <button class="new-btn" id="newBtn">NEXT WORD</button>
+  <div class="kb" id="kb"></div>
+
+<script>
+(() => {
+  const WORDS = [
+    'BLAZE','PIXEL','TURBO','STORM','FLAME','SPARK','CLOUD','LASER','DRIFT','QUEST',
+    'CRAFT','CRISP','SWING','BLOCK','SCORE','BOOST','SONIC','HYPER','NIGHT','SHADE',
+    'PULSE','FLASH','GHOST','POWER','SPEED','CROWN','BRAVE','MAGIC','SHARP','SPACE',
+    'COMET','ORBIT','SOLAR','METAL','FROST','STONE','STEEL','TIGER','VIPER','EAGLE',
+    'MUSIC','DANCE','SOUND','BEATS','MELON','PIANO','AUDIO','LIGHT','DREAM',
+    'HAPPY','SMILE','HEART','PEACE','TRUST','FRESH','SMART','QUICK','FOCUS','SKILL',
+    'LEVEL','STAGE','ARENA','MATCH','BONUS','COMBO','PRIME','ULTRA','GRAND','ELITE',
+    'NOBLE','ROYAL','ALPHA','OMEGA','DELTA','CYBER','SYNTH','RETRO','GLITCH','VAULT',
+    'WORLD','OCEAN','RIVER','MOUNT','TRAIL','ARROW','BLADE','SHIELD','FORCE','GUARD'
+  ].filter(w => w.length === 5);
+
+  const STORE_KEY = 'pixelrush_word_blitz_stats';
+  function readStats() {
+    try { return JSON.parse(localStorage.getItem(STORE_KEY) || '{"wins":0,"streak":0}'); }
+    catch { return { wins: 0, streak: 0 }; }
+  }
+  function saveStats(s) {
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(s)); } catch {}
+  }
+
+  const boardEl = document.getElementById('board');
+  const kbEl = document.getElementById('kb');
+  const toastEl = document.getElementById('toast');
+  const winsVal = document.getElementById('winsVal');
+  const streakVal = document.getElementById('streakVal');
+  const newBtn = document.getElementById('newBtn');
+
+  let stats = readStats();
+  winsVal.textContent = String(stats.wins || 0);
+  streakVal.textContent = String(stats.streak || 0);
+
+  let target = WORDS[Math.floor(Math.random() * WORDS.length)];
+  let row = 0;
+  let guess = '';
+  let done = false;
+  let keyStates = {};
+  let toastTimer = null;
+
+  const tiles = [];
+  for (let r = 0; r < 6; r++) {
+    const rowEl = document.createElement('div');
+    rowEl.className = 'row';
+    const rowTiles = [];
+    for (let c = 0; c < 5; c++) {
+      const t = document.createElement('div');
+      t.className = 'tile';
+      rowEl.appendChild(t);
+      rowTiles.push(t);
+    }
+    boardEl.appendChild(rowEl);
+    tiles.push(rowTiles);
+  }
+
+  const KB_ROWS = [
+    ['Q','W','E','R','T','Y','U','I','O','P'],
+    ['A','S','D','F','G','H','J','K','L'],
+    ['ENTER','Z','X','C','V','B','N','M','DEL']
+  ];
+  const keyButtons = {};
+  for (const r of KB_ROWS) {
+    const rowEl = document.createElement('div');
+    rowEl.className = 'kb-row';
+    for (const k of r) {
+      const b = document.createElement('button');
+      b.className = 'key' + (k.length > 1 ? ' wide' : '');
+      b.textContent = k === 'DEL' ? '⌫' : k;
+      b.addEventListener('click', () => handleKey(k));
+      rowEl.appendChild(b);
+      if (k.length === 1) keyButtons[k] = b;
+    }
+    kbEl.appendChild(rowEl);
+  }
+
+  function showToast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2200);
+  }
+
+  function updateRowUI() {
+    for (let c = 0; c < 5; c++) {
+      const ch = guess[c] || '';
+      const t = tiles[row][c];
+      t.textContent = ch;
+      t.className = 'tile' + (ch ? ' filled' : '');
+    }
+  }
+
+  function upgradeKey(ch, state) {
+    const rank = { absent: 1, present: 2, correct: 3 };
+    if (!keyStates[ch] || rank[state] > rank[keyStates[ch]]) {
+      keyStates[ch] = state;
+      if (keyButtons[ch]) keyButtons[ch].className = 'key ' + state;
+    }
+  }
+
+  function submit() {
+    if (guess.length < 5) { showToast('Need 5 letters'); return; }
+    const result = Array(5).fill('absent');
+    const pool = target.split('');
+    for (let i = 0; i < 5; i++) {
+      if (guess[i] === target[i]) { result[i] = 'correct'; pool[i] = null; }
+    }
+    for (let i = 0; i < 5; i++) {
+      if (result[i] === 'correct') continue;
+      const idx = pool.indexOf(guess[i]);
+      if (idx !== -1) { result[i] = 'present'; pool[idx] = null; }
+    }
+    for (let i = 0; i < 5; i++) {
+      tiles[row][i].className = 'tile ' + result[i];
+      upgradeKey(guess[i], result[i]);
+    }
+    if (guess === target) {
+      done = true;
+      stats.wins = (stats.wins || 0) + 1;
+      stats.streak = (stats.streak || 0) + 1;
+      saveStats(stats);
+      winsVal.textContent = String(stats.wins);
+      streakVal.textContent = String(stats.streak);
+      showToast('NAILED IT! ' + target);
+      newBtn.classList.add('show');
+      return;
+    }
+    row++;
+    guess = '';
+    if (row >= 6) {
+      done = true;
+      stats.streak = 0;
+      saveStats(stats);
+      streakVal.textContent = '0';
+      showToast('Word was ' + target);
+      newBtn.classList.add('show');
+    }
+  }
+
+  function handleKey(k) {
+    if (done) {
+      if (k === 'ENTER') reset();
+      return;
+    }
+    if (k === 'ENTER') submit();
+    else if (k === 'DEL' || k === 'BACKSPACE') {
+      if (guess.length > 0) { guess = guess.slice(0, -1); updateRowUI(); }
+    } else if (/^[A-Z]$/.test(k) && guess.length < 5) {
+      guess += k; updateRowUI();
+    }
+  }
+
+  function reset() {
+    target = WORDS[Math.floor(Math.random() * WORDS.length)];
+    row = 0; guess = ''; done = false; keyStates = {};
+    for (let r = 0; r < 6; r++) for (let c = 0; c < 5; c++) {
+      tiles[r][c].textContent = '';
+      tiles[r][c].className = 'tile';
+    }
+    for (const ch in keyButtons) keyButtons[ch].className = 'key';
+    newBtn.classList.remove('show');
+    showToast('New word ready!');
+  }
+
+  newBtn.addEventListener('click', reset);
+  window.addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === 'Enter') { e.preventDefault(); handleKey('ENTER'); }
+    else if (e.key === 'Backspace') { e.preventDefault(); handleKey('DEL'); }
+    else if (/^[a-zA-Z]$/.test(e.key)) handleKey(e.key.toUpperCase());
+  });
+
+  showToast('Guess the 5-letter word');
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Grid Bonk</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; width: 100%; overflow: hidden; background: #130c20; color: #f5f3ff; font-family: system-ui, sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 14px; user-select: none; }
+    .hud { width: min(360px, 100%); display: flex; justify-content: space-between; align-items: center; font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .grid { width: min(360px, 100%, calc(100vh - 130px)); aspect-ratio: 1 / 1; display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+    .hole { border: 2px solid #3b2466; border-radius: 16px; background: #1e1333; cursor: pointer; font-size: 30px; color: transparent; transition: transform 0.08s ease, background 0.1s ease; }
+    .hole.active { background: linear-gradient(135deg, #f43f5e, #a855f7); color: #fff; border-color: #fda4af; }
+    .hole:active { transform: scale(0.95); }
+    button.start { border: 0; border-radius: 8px; background: linear-gradient(135deg, #a855f7, #f43f5e); color: #fff; font-weight: 700; padding: 7px 16px; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <div class="hud">
+    <span>Score: <strong id="score">0</strong></span>
+    <span>Time: <strong id="time">30</strong>s</span>
+    <button id="startBtn" class="start" type="button">Start</button>
+  </div>
+  <div id="grid" class="grid"></div>
+  <script>
+    const gridEl = document.getElementById('grid'), scoreEl = document.getElementById('score'), timeEl = document.getElementById('time');
+    let holes = [], activeIdx = -1, score = 0, timeLeft = 30, running = false, timerId = null, popId = null;
+    for (let i = 0; i < 9; i++) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'hole'; b.textContent = '★';
+      b.setAttribute('aria-label', `Target ${i + 1}`);
+      b.onclick = () => {
+        if (!running || i !== activeIdx) return;
+        score += 10; scoreEl.textContent = String(score);
+        holes[activeIdx].classList.remove('active'); activeIdx = -1;
+      };
+      gridEl.appendChild(b); holes.push(b);
+    }
+    function pop() {
+      if (!running) return;
+      if (activeIdx >= 0) holes[activeIdx].classList.remove('active');
+      activeIdx = Math.floor(Math.random() * 9);
+      holes[activeIdx].classList.add('active');
+    }
+    function start() {
+      clearInterval(timerId); clearInterval(popId);
+      score = 0; timeLeft = 30; running = true;
+      scoreEl.textContent = '0'; timeEl.textContent = '30';
+      pop();
+      popId = setInterval(pop, 680);
+      timerId = setInterval(() => {
+        timeLeft--; timeEl.textContent = String(timeLeft);
+        if (timeLeft <= 0) {
+          running = false; clearInterval(timerId); clearInterval(popId);
+          if (activeIdx >= 0) holes[activeIdx].classList.remove('active');
+        }
+      }, 1000);
+    }
+    document.getElementById('startBtn').onclick = start;
+  </script>
+</body>
+</html>

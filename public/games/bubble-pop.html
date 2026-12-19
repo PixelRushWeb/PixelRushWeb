@@ -1,0 +1,421 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+<title>Orb Shooter — PixelRush</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: #0a0516; color: #fff;
+    font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+    touch-action: none; user-select: none;
+  }
+  canvas { display: block; width: 100%; height: 100%; cursor: crosshair; }
+  .hud {
+    position: fixed; top: 14px; left: 0; right: 0;
+    display: flex; justify-content: center; gap: 18px;
+    pointer-events: none; z-index: 2;
+  }
+  .pill {
+    padding: 6px 14px; border-radius: 10px;
+    background: rgba(15, 9, 28, 0.82);
+    border: 1px solid rgba(168, 85, 247, 0.45);
+    font-size: 13px; font-weight: 800; letter-spacing: 0.05em;
+  }
+  .pill span { color: #f43f5e; margin-left: 6px; font-variant-numeric: tabular-nums; }
+  .overlay {
+    position: fixed; inset: 0; z-index: 4;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    background: rgba(8, 4, 16, 0.72); backdrop-filter: blur(5px);
+    text-align: center; padding: 20px;
+  }
+  .overlay.hidden { display: none; }
+  h1 {
+    font-size: clamp(32px, 6vw, 48px); font-weight: 900; letter-spacing: -0.02em;
+    background: linear-gradient(90deg, #c084fc, #f43f5e);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+    margin-bottom: 10px;
+  }
+  p { color: #cbbde2; font-size: 15px; margin-bottom: 22px; max-width: 340px; line-height: 1.45; }
+  button {
+    padding: 12px 28px; border-radius: 12px; border: 0; cursor: pointer;
+    font-size: 15px; font-weight: 800; color: #fff; letter-spacing: 0.04em;
+    background: linear-gradient(135deg, #9333ea, #e11d48);
+    box-shadow: 0 8px 28px rgba(225, 29, 72, 0.4);
+  }
+</style>
+</head>
+<body>
+<div class="hud">
+  <div class="pill">SCORE <span id="scoreVal">0</span></div>
+  <div class="pill">WAVE <span id="waveVal">1</span></div>
+  <div class="pill">BEST <span id="bestVal">0</span></div>
+</div>
+<canvas id="c"></canvas>
+
+<div class="overlay" id="startOverlay">
+  <h1>ORB SHOOTER</h1>
+  <p>Aim and bounce neon orbs off walls to pop clusters of 3 or more matching colors.</p>
+  <button id="startBtn">PLAY</button>
+</div>
+
+<div class="overlay hidden" id="overOverlay">
+  <h1>GRID FULL</h1>
+  <p id="overText">Score: 0</p>
+  <button id="restartBtn">PLAY AGAIN</button>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+  const scoreVal = document.getElementById('scoreVal');
+  const waveVal = document.getElementById('waveVal');
+  const bestVal = document.getElementById('bestVal');
+  const startOverlay = document.getElementById('startOverlay');
+  const overOverlay = document.getElementById('overOverlay');
+  const overText = document.getElementById('overText');
+  const startBtn = document.getElementById('startBtn');
+  const restartBtn = document.getElementById('restartBtn');
+
+  const BEST_KEY = 'pixelrush_orb_shooter_best';
+  function readBest() { try { return Number(localStorage.getItem(BEST_KEY) || 0) || 0; } catch { return 0; } }
+  function saveBest(v) { try { localStorage.setItem(BEST_KEY, String(v)); } catch {} }
+
+  const PALETTE = ['#c084fc', '#f43f5e', '#38bdf8', '#facc15', '#34d399'];
+  const COLS = 10;
+  const ROWS = 13;
+  const R = 21;
+  const ROW_H = R * 1.72;
+  const BOARD_W = COLS * R * 2 + R;
+  let W = 800, H = 600, dpr = 1, ox = 0, oy = 68;
+  let mode = 'idle';
+  let score = 0, wave = 1, best = readBest();
+  let grid = [];
+  let shotsSinceDrop = 0;
+  let aimAngle = -Math.PI / 2;
+  let curColor = PALETTE[0], nextColor = PALETTE[1];
+  let bullet = null;
+  let particles = [];
+  let lastTime = 0;
+
+  bestVal.textContent = String(best);
+
+  function colsInRow(r) { return r % 2 === 0 ? COLS : COLS - 1; }
+  function cellCenter(r, c) {
+    return {
+      x: ox + R + c * R * 2 + (r % 2 === 1 ? R : 0),
+      y: oy + R + r * ROW_H
+    };
+  }
+
+  function resize() {
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth; H = window.innerHeight;
+    canvas.width = Math.floor(W * dpr);
+    canvas.height = Math.floor(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ox = Math.floor((W - BOARD_W) / 2);
+  }
+
+  function pickColor() {
+    const alive = new Set();
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < colsInRow(r); c++) {
+        if (grid[r] && grid[r][c]) alive.add(grid[r][c]);
+      }
+    }
+    const arr = alive.size > 0 ? Array.from(alive) : PALETTE;
+    return arr[Math.floor(Math.random() * arr.length)];
+  }
+
+  function buildWave() {
+    grid = Array.from({ length: ROWS }, (_, r) => Array(colsInRow(r)).fill(null));
+    const startRows = Math.min(6, 4 + Math.floor((wave - 1) / 2));
+    for (let r = 0; r < startRows; r++) {
+      for (let c = 0; c < colsInRow(r); c++) {
+        grid[r][c] = PALETTE[Math.floor(Math.random() * Math.min(PALETTE.length, 4 + (wave > 2 ? 1 : 0)))];
+      }
+    }
+    curColor = pickColor();
+    nextColor = pickColor();
+    shotsSinceDrop = 0;
+  }
+
+  function reset() {
+    score = 0; wave = 1; bullet = null; particles = [];
+    buildWave();
+    scoreVal.textContent = '0';
+    waveVal.textContent = '1';
+    mode = 'play';
+    startOverlay.classList.add('hidden');
+    overOverlay.classList.add('hidden');
+  }
+
+  function burst(x, y, color, count) {
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 60 + Math.random() * 190;
+      particles.push({ x, y, vx: Math.cos(a) * spd, vy: Math.sin(a) * spd, life: 0.45 + Math.random() * 0.25, r: 3 + Math.random() * 3, color });
+    }
+  }
+
+  function neighbors(r, c) {
+    const even = r % 2 === 0;
+    const dirs = even
+      ? [[0, -1], [0, 1], [-1, -1], [-1, 0], [1, -1], [1, 0]]
+      : [[0, -1], [0, 1], [-1, 0], [-1, 1], [1, 0], [1, 1]];
+    const out = [];
+    for (const [dr, dc] of dirs) {
+      const nr = r + dr, nc = c + dc;
+      if (nr >= 0 && nr < ROWS && nc >= 0 && nc < colsInRow(nr)) out.push([nr, nc]);
+    }
+    return out;
+  }
+
+  function resolveCluster(sr, sc, color) {
+    const stack = [[sr, sc]];
+    const seen = new Set([`${sr},${sc}`]);
+    const group = [];
+    while (stack.length) {
+      const [r, c] = stack.pop();
+      group.push([r, c]);
+      for (const [nr, nc] of neighbors(r, c)) {
+        const k = `${nr},${nc}`;
+        if (!seen.has(k) && grid[nr][nc] === color) {
+          seen.add(k); stack.push([nr, nc]);
+        }
+      }
+    }
+    if (group.length >= 3) {
+      for (const [r, c] of group) {
+        const p = cellCenter(r, c);
+        burst(p.x, p.y, grid[r][c], 8);
+        grid[r][c] = null;
+      }
+      score += group.length * 10;
+      // Drop floating clusters
+      const connected = new Set();
+      const q = [];
+      for (let c = 0; c < colsInRow(0); c++) {
+        if (grid[0][c]) { q.push([0, c]); connected.add(`0,${c}`); }
+      }
+      while (q.length) {
+        const [r, c] = q.pop();
+        for (const [nr, nc] of neighbors(r, c)) {
+          const k = `${nr},${nc}`;
+          if (!connected.has(k) && grid[nr][nc]) { connected.add(k); q.push([nr, nc]); }
+        }
+      }
+      let dropped = 0;
+      for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < colsInRow(r); c++) {
+          if (grid[r][c] && !connected.has(`${r},${c}`)) {
+            const p = cellCenter(r, c);
+            burst(p.x, p.y, grid[r][c], 6);
+            grid[r][c] = null;
+            dropped++;
+          }
+        }
+      }
+      score += dropped * 20;
+      scoreVal.textContent = String(score);
+    }
+
+    // Check clear
+    let anyLeft = false;
+    for (let r = 0; r < ROWS; r++) for (let c = 0; c < colsInRow(r); c++) if (grid[r][c]) anyLeft = true;
+    if (!anyLeft) {
+      wave++;
+      waveVal.textContent = String(wave);
+      score += 200;
+      scoreVal.textContent = String(score);
+      buildWave();
+      return;
+    }
+
+    shotsSinceDrop++;
+    if (shotsSinceDrop >= 8) {
+      shotsSinceDrop = 0;
+      for (let r = ROWS - 1; r > 0; r--) {
+        for (let c = 0; c < colsInRow(r); c++) {
+          grid[r][c] = grid[r - 1][Math.min(c, colsInRow(r - 1) - 1)] || null;
+        }
+      }
+      for (let c = 0; c < colsInRow(0); c++) {
+        grid[0][c] = PALETTE[Math.floor(Math.random() * PALETTE.length)];
+      }
+    }
+
+    for (let c = 0; c < colsInRow(ROWS - 2); c++) {
+      if (grid[ROWS - 2][c] || grid[ROWS - 1][c]) {
+        mode = 'over';
+        if (score > best) { best = score; saveBest(best); bestVal.textContent = String(best); }
+        overText.textContent = `Score: ${score} • Wave ${wave} • Best: ${best}`;
+        overOverlay.classList.remove('hidden');
+        return;
+      }
+    }
+  }
+
+  function snapBullet(bx, by, color) {
+    let bestD = Infinity, br = 0, bc = 0;
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < colsInRow(r); c++) {
+        if (grid[r][c]) continue;
+        const p = cellCenter(r, c);
+        const d = Math.hypot(p.x - bx, p.y - by);
+        if (d < bestD) { bestD = d; br = r; bc = c; }
+      }
+    }
+    grid[br][bc] = color;
+    resolveCluster(br, bc, color);
+    curColor = nextColor;
+    nextColor = pickColor();
+  }
+
+  function fire() {
+    if (mode !== 'play' || bullet) return;
+    const sx = W / 2, sy = H - 56;
+    const spd = 760;
+    bullet = { x: sx, y: sy, vx: Math.cos(aimAngle) * spd, vy: Math.sin(aimAngle) * spd, color: curColor };
+  }
+
+  function update(dt) {
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const p = particles[i];
+      p.life -= dt;
+      if (p.life <= 0) { particles.splice(i, 1); continue; }
+      p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 260 * dt;
+    }
+
+    if (mode !== 'play' || !bullet) return;
+    const steps = 4;
+    for (let s = 0; s < steps; s++) {
+      bullet.x += bullet.vx * dt / steps;
+      bullet.y += bullet.vy * dt / steps;
+      if (bullet.x - R < ox) { bullet.x = ox + R; bullet.vx = Math.abs(bullet.vx); }
+      if (bullet.x + R > ox + BOARD_W) { bullet.x = ox + BOARD_W - R; bullet.vx = -Math.abs(bullet.vx); }
+      if (bullet.y - R <= oy) {
+        snapBullet(bullet.x, oy + R, bullet.color);
+        bullet = null;
+        return;
+      }
+      for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < colsInRow(r); c++) {
+          if (!grid[r][c]) continue;
+          const p = cellCenter(r, c);
+          if (Math.hypot(p.x - bullet.x, p.y - bullet.y) <= R * 1.85) {
+            snapBullet(bullet.x, bullet.y, bullet.color);
+            bullet = null;
+            return;
+          }
+        }
+      }
+    }
+  }
+
+  function drawOrb(x, y, color, radius) {
+    ctx.save();
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 14;
+    const g = ctx.createRadialGradient(x - radius * 0.3, y - radius * 0.3, 2, x, y, radius);
+    g.addColorStop(0, '#fff');
+    g.addColorStop(0.32, color);
+    g.addColorStop(1, '#1e0b38');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(x, y, radius - 1, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+
+  function draw() {
+    ctx.fillStyle = '#090414';
+    ctx.fillRect(0, 0, W, H);
+
+    // Arena box
+    ctx.fillStyle = 'rgba(20, 10, 38, 0.72)';
+    ctx.fillRect(ox, oy, BOARD_W, H - oy - 24);
+    ctx.strokeStyle = 'rgba(168, 85, 247, 0.45)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(ox, oy, BOARD_W, H - oy - 24);
+
+    // Danger line
+    const dangerY = oy + (ROWS - 2) * ROW_H;
+    ctx.strokeStyle = 'rgba(244, 63, 94, 0.45)';
+    ctx.setLineDash([8, 8]);
+    ctx.beginPath(); ctx.moveTo(ox, dangerY); ctx.lineTo(ox + BOARD_W, dangerY); ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Grid orbs
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < colsInRow(r); c++) {
+        if (!grid[r] || !grid[r][c]) continue;
+        const p = cellCenter(r, c);
+        drawOrb(p.x, p.y, grid[r][c], R);
+      }
+    }
+
+    // Aim dotted preview
+    const sx = W / 2, sy = H - 56;
+    if (mode === 'play' && !bullet) {
+      let ax = sx, ay = sy;
+      let vx = Math.cos(aimAngle), vy = Math.sin(aimAngle);
+      ctx.fillStyle = 'rgba(255,255,255,0.45)';
+      for (let i = 0; i < 18; i++) {
+        ax += vx * 22; ay += vy * 22;
+        if (ax < ox + R) { ax = ox + R; vx = -vx; }
+        if (ax > ox + BOARD_W - R) { ax = ox + BOARD_W - R; vx = -vx; }
+        if (ay < oy + R) break;
+        ctx.beginPath(); ctx.arc(ax, ay, 3, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+
+    if (bullet) drawOrb(bullet.x, bullet.y, bullet.color, R);
+
+    // Cannon base & orbs
+    drawOrb(sx, sy, curColor, R);
+    ctx.fillStyle = 'rgba(203, 189, 226, 0.7)';
+    ctx.font = 'bold 11px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('NEXT', sx + 64, sy - 20);
+    drawOrb(sx + 64, sy + 2, nextColor, 14);
+
+    for (const p of particles) {
+      ctx.globalAlpha = Math.max(0, p.life);
+      ctx.fillStyle = p.color;
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function loop(ts) {
+    if (!lastTime) lastTime = ts;
+    const dt = Math.min(0.05, (ts - lastTime) / 1000);
+    lastTime = ts;
+    update(dt);
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  function updateAim(clientX, clientY) {
+    const sx = W / 2, sy = H - 56;
+    const a = Math.atan2(clientY - sy, clientX - sx);
+    aimAngle = Math.max(-Math.PI + 0.18, Math.min(-0.18, a));
+  }
+
+  canvas.addEventListener('pointermove', (e) => updateAim(e.clientX, e.clientY));
+  canvas.addEventListener('pointerdown', (e) => { updateAim(e.clientX, e.clientY); fire(); });
+  startBtn.addEventListener('click', reset);
+  restartBtn.addEventListener('click', reset);
+  window.addEventListener('resize', resize);
+
+  resize();
+  buildWave();
+  draw();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Paddle Rally</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      height: 100%;
+      width: 100%;
+      overflow: hidden;
+      background: #ece7dc;
+      color: #1e293b;
+      font-family: system-ui, -apple-system, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      padding: 14px;
+      user-select: none;
+    }
+    .hud {
+      width: 100%;
+      max-width: 680px;
+      display: flex;
+      justify-content: space-between;
+      font-size: 14px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+    .stage {
+      position: relative;
+      width: min(680px, 100%, calc((100vh - 96px) * 1.62));
+      aspect-ratio: 680 / 420;
+      border: 6px solid #14221e;
+      border-radius: 10px;
+      overflow: hidden;
+      background: #1e3a34;
+      box-shadow: 0 10px 26px rgba(15, 23, 42, 0.16);
+    }
+    canvas { width: 100%; height: 100%; display: block; }
+    .overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(20, 34, 30, 0.88);
+      color: #f8fafc;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      text-align: center;
+      padding: 20px;
+    }
+    .overlay.hidden { display: none; }
+    button {
+      border: 0;
+      border-radius: 8px;
+      background: #e84c2b;
+      color: #fff;
+      font-weight: 600;
+      font-size: 14px;
+      padding: 10px 22px;
+      cursor: pointer;
+    }
+    button:hover { background: #c93722; }
+    .hint { font-size: 12px; color: #57534e; }
+  </style>
+</head>
+<body>
+  <div class="hud">
+    <span style="color:#c93722;">You: <span id="pScore">0</span></span>
+    <span style="color:#475569;font-weight:500;">First to 7</span>
+    <span style="color:#1e3a34;">CPU: <span id="cScore">0</span></span>
+  </div>
+  <div class="stage">
+    <canvas id="game" width="680" height="420"></canvas>
+    <div id="overlay" class="overlay">
+      <h1 id="title" style="font-size:30px;letter-spacing:-0.02em;">Paddle Rally</h1>
+      <p id="desc" style="font-size:14px;color:#cbd5e1;">Move with your mouse, touch, or W/S and Arrow keys.</p>
+      <button id="startBtn" type="button">Start Match</button>
+    </div>
+  </div>
+  <div class="hint">Angle the ball using the edges of your paddle</div>
+
+  <script>
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+    const pScoreEl = document.getElementById('pScore');
+    const cScoreEl = document.getElementById('cScore');
+    const overlay = document.getElementById('overlay');
+    const titleEl = document.getElementById('title');
+    const descEl = document.getElementById('desc');
+    const startBtn = document.getElementById('startBtn');
+
+    const W = canvas.width, H = canvas.height;
+    const PW = 14, PH = 84;
+    let playerY = H / 2 - PH / 2;
+    let cpuY = H / 2 - PH / 2;
+    let ball = { x: W / 2, y: H / 2, r: 9, vx: 5, vy: 3 };
+    let pScore = 0, cScore = 0;
+    let running = false;
+    let keys = { up: false, down: false };
+    let raf = null;
+
+    function serve(dir) {
+      ball.x = W / 2;
+      ball.y = H / 2;
+      ball.vx = dir * 5.6;
+      ball.vy = (Math.random() - 0.5) * 5;
+    }
+
+    function start() {
+      pScore = 0; cScore = 0;
+      pScoreEl.textContent = '0'; cScoreEl.textContent = '0';
+      playerY = H / 2 - PH / 2;
+      cpuY = H / 2 - PH / 2;
+      serve(Math.random() > 0.5 ? 1 : -1);
+      running = true;
+      overlay.classList.add('hidden');
+      if (raf) cancelAnimationFrame(raf);
+      loop();
+    }
+
+    function loop() {
+      if (!running) return;
+      if (keys.up) playerY -= 7;
+      if (keys.down) playerY += 7;
+      playerY = Math.max(8, Math.min(H - PH - 8, playerY));
+
+      const target = ball.y - PH / 2;
+      cpuY += Math.sign(target - cpuY) * Math.min(Math.abs(target - cpuY), 4.65);
+      cpuY = Math.max(8, Math.min(H - PH - 8, cpuY));
+
+      ball.x += ball.vx;
+      ball.y += ball.vy;
+
+      if (ball.y - ball.r < 8) { ball.y = 8 + ball.r; ball.vy *= -1; }
+      if (ball.y + ball.r > H - 8) { ball.y = H - 8 - ball.r; ball.vy *= -1; }
+
+      if (ball.vx < 0 && ball.x - ball.r <= 28 + PW && ball.x >= 24 && ball.y >= playerY - 4 && ball.y <= playerY + PH + 4) {
+        const hit = (ball.y - (playerY + PH / 2)) / (PH / 2);
+        const speed = Math.min(Math.hypot(ball.vx, ball.vy) * 1.05, 11);
+        ball.vx = Math.abs(Math.cos(hit * 0.9) * speed);
+        ball.vy = Math.sin(hit * 0.9) * speed;
+      }
+
+      if (ball.vx > 0 && ball.x + ball.r >= W - 28 - PW && ball.x <= W - 24 && ball.y >= cpuY - 4 && ball.y <= cpuY + PH + 4) {
+        const hit = (ball.y - (cpuY + PH / 2)) / (PH / 2);
+        const speed = Math.min(Math.hypot(ball.vx, ball.vy) * 1.05, 11);
+        ball.vx = -Math.abs(Math.cos(hit * 0.9) * speed);
+        ball.vy = Math.sin(hit * 0.9) * speed;
+      }
+
+      if (ball.x < -12) {
+        cScore++;
+        cScoreEl.textContent = String(cScore);
+        if (cScore >= 7) { finish(false); return; }
+        serve(1);
+      } else if (ball.x > W + 12) {
+        pScore++;
+        pScoreEl.textContent = String(pScore);
+        if (pScore >= 7) { finish(true); return; }
+        serve(-1);
+      }
+
+      draw();
+      raf = requestAnimationFrame(loop);
+    }
+
+    function finish(won) {
+      running = false;
+      draw();
+      titleEl.textContent = won ? 'You Win!' : 'CPU Wins';
+      descEl.textContent = `Final score: ${pScore} – ${cScore}`;
+      startBtn.textContent = 'Play Again';
+      overlay.classList.remove('hidden');
+    }
+
+    function draw() {
+      ctx.fillStyle = '#1e3a34';
+      ctx.fillRect(0, 0, W, H);
+      ctx.strokeStyle = 'rgba(248,250,252,0.5)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(10, 10, W - 20, H - 20);
+      ctx.setLineDash([8, 8]);
+      ctx.beginPath();
+      ctx.moveTo(W / 2, 10);
+      ctx.lineTo(W / 2, H - 10);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.fillStyle = '#e84c2b';
+      ctx.beginPath();
+      ctx.roundRect(28, playerY, PW, PH, 5);
+      ctx.fill();
+
+      ctx.fillStyle = '#f8f5ef';
+      ctx.beginPath();
+      ctx.roundRect(W - 28 - PW, cpuY, PW, PH, 5);
+      ctx.fill();
+
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath();
+      ctx.arc(ball.x, ball.y, ball.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    function movePtr(y) {
+      const rect = canvas.getBoundingClientRect();
+      playerY = Math.max(8, Math.min(H - PH - 8, ((y - rect.top) / rect.height) * H - PH / 2));
+    }
+
+    canvas.addEventListener('mousemove', (e) => movePtr(e.clientY));
+    canvas.addEventListener('touchmove', (e) => { e.preventDefault(); movePtr(e.touches[0].clientY); }, { passive: false });
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowUp' || e.key.toLowerCase() === 'w') { e.preventDefault(); keys.up = true; }
+      if (e.key === 'ArrowDown' || e.key.toLowerCase() === 's') { e.preventDefault(); keys.down = true; }
+      if (e.key === ' ' && !running) { e.preventDefault(); start(); }
+    });
+    window.addEventListener('keyup', (e) => {
+      if (e.key === 'ArrowUp' || e.key.toLowerCase() === 'w') keys.up = false;
+      if (e.key === 'ArrowDown' || e.key.toLowerCase() === 's') keys.down = false;
+    });
+    startBtn.addEventListener('click', start);
+    draw();
+  </script>
+</body>
+</html>

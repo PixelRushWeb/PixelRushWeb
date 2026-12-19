@@ -1,0 +1,396 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Build Duel 1v1</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; width: 100%; overflow: hidden; background: #0c0717; color: #f5f3ff; font-family: system-ui, sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 10px; user-select: none; }
+    .hud { width: min(760px, 100%); display: flex; align-items: center; justify-content: space-between; font-size: 13px; font-weight: 700; gap: 10px; font-variant-numeric: tabular-nums; }
+    .bar { display: flex; align-items: center; gap: 10px; }
+    .pill { background: #1a112d; border: 1px solid #3c2666; border-radius: 7px; padding: 4px 10px; }
+    .pill.active { border-color: #a855f7; background: #2d1b52; color: #e9d5ff; }
+    .stage { position: relative; width: min(760px, 100%, calc((100vh - 104px) * 1.58)); aspect-ratio: 760 / 480; border: 2px solid #7c3aed; border-radius: 12px; overflow: hidden; background: #120a21; cursor: crosshair; }
+    canvas { width: 100%; height: 100%; display: block; }
+    .overlay { position: absolute; inset: 0; background: rgba(12, 7, 23, 0.9); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; text-align: center; padding: 20px; }
+    .overlay.hidden { display: none; }
+    button { border: 0; border-radius: 8px; background: linear-gradient(135deg, #a855f7, #f43f5e); color: #fff; font-weight: 700; font-size: 14px; padding: 10px 24px; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <div class="hud">
+    <div class="bar">
+      <span class="pill">You: <strong id="pWins" style="color:#a855f7;">0</strong></span>
+      <span class="pill">HP: <strong id="pHp" style="color:#10b981;">100</strong></span>
+      <span class="pill">Mats: <strong id="pMats" style="color:#f59e0b;">18</strong></span>
+    </div>
+    <div class="bar">
+      <span id="tool1" class="pill active">1 Blaster</span>
+      <span id="tool2" class="pill">2 Wall</span>
+      <span id="tool3" class="pill">3 Bunker</span>
+    </div>
+    <div class="bar">
+      <span class="pill">CPU: <strong id="eWins" style="color:#f43f5e;">0</strong></span>
+      <span class="pill">HP: <strong id="eHp" style="color:#fb7185;">100</strong></span>
+    </div>
+  </div>
+  <div class="stage">
+    <canvas id="game" width="760" height="480"></canvas>
+    <div id="overlay" class="overlay">
+      <h1 id="title" style="font-size:32px;letter-spacing:-0.02em;">Build Duel 1v1</h1>
+      <p id="desc" style="font-size:13px;color:#cbd5e1;max-width:440px;line-height:1.5;">
+        1v1 arena shooter &amp; cover builder — built right inside PixelRush.<br />
+        WASD move · Click shoot/build · 1 Blaster · 2 Wall · 3 Bunker · Q toggle build · First to 5 rounds
+      </p>
+      <button id="startBtn" type="button">Start 1v1 Match</button>
+    </div>
+  </div>
+  <script>
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+    const pWinsEl = document.getElementById('pWins');
+    const eWinsEl = document.getElementById('eWins');
+    const pHpEl = document.getElementById('pHp');
+    const eHpEl = document.getElementById('eHp');
+    const pMatsEl = document.getElementById('pMats');
+    const overlay = document.getElementById('overlay');
+    const titleEl = document.getElementById('title');
+    const descEl = document.getElementById('desc');
+    const startBtn = document.getElementById('startBtn');
+    const toolEls = [document.getElementById('tool1'), document.getElementById('tool2'), document.getElementById('tool3')];
+
+    const W = 760, H = 480, CELL = 40;
+    const COLS = W / CELL, ROWS = H / CELL;
+    let running = false, raf = null;
+    let pWins = 0, eWins = 0, roundDelay = 0, roundMsg = '';
+    let tool = 1; // 1 = blaster, 2 = wall, 3 = bunker (L-cover)
+    let keys = {}, mouse = { x: W / 2, y: H / 2, down: false };
+    let player = { x: 110, y: H / 2, r: 15, hp: 100, mats: 18, cd: 0, angle: 0 };
+    let bot = { x: W - 110, y: H / 2, r: 15, hp: 100, cd: 0, buildCd: 70, angle: Math.PI, strafeDir: 1, strafeT: 40 };
+    let blocks = []; // { cx, cy, hp, maxHp, owner }
+    let bullets = []; // { x, y, vx, vy, owner, dmg }
+    let sparks = [];
+
+    function setTool(t) {
+      tool = t;
+      toolEls.forEach((el, idx) => el.classList.toggle('active', idx + 1 === t));
+    }
+
+    function resetRound() {
+      player = { x: 100, y: H / 2, r: 15, hp: 100, mats: 20, cd: 0, angle: 0 };
+      bot = { x: W - 100, y: H / 2, r: 15, hp: 100, cd: 28, buildCd: 75, angle: Math.PI, strafeDir: Math.random() > 0.5 ? 1 : -1, strafeT: 45 };
+      bullets = [];
+      sparks = [];
+      // Starter arena cover blocks
+      blocks = [
+        { cx: 9, cy: 3, hp: 90, maxHp: 90, owner: 'neutral' },
+        { cx: 9, cy: 4, hp: 90, maxHp: 90, owner: 'neutral' },
+        { cx: 9, cy: 7, hp: 90, maxHp: 90, owner: 'neutral' },
+        { cx: 9, cy: 8, hp: 90, maxHp: 90, owner: 'neutral' },
+        { cx: 5, cy: 5, hp: 60, maxHp: 60, owner: 'p' },
+        { cx: 13, cy: 6, hp: 60, maxHp: 60, owner: 'e' },
+      ];
+      roundDelay = 0;
+      roundMsg = '';
+      syncHud();
+    }
+
+    function syncHud() {
+      pWinsEl.textContent = String(pWins);
+      eWinsEl.textContent = String(eWins);
+      pHpEl.textContent = String(Math.max(0, Math.round(player.hp)));
+      eHpEl.textContent = String(Math.max(0, Math.round(bot.hp)));
+      pMatsEl.textContent = String(player.mats);
+    }
+
+    function startMatch() {
+      pWins = 0; eWins = 0;
+      setTool(1);
+      resetRound();
+      running = true;
+      overlay.classList.add('hidden');
+      if (raf) cancelAnimationFrame(raf);
+      loop();
+    }
+
+    function blockAt(cx, cy) {
+      return blocks.find((b) => b.cx === cx && b.cy === cy);
+    }
+
+    function collidesBlock(x, y, r) {
+      for (const b of blocks) {
+        const bx = b.cx * CELL, by = b.cy * CELL;
+        const nx = Math.max(bx, Math.min(x, bx + CELL));
+        const ny = Math.max(by, Math.min(y, by + CELL));
+        if (Math.hypot(x - nx, y - ny) < r) return true;
+      }
+      return false;
+    }
+
+    function moveWithCollide(ent, dx, dy) {
+      const nx = Math.max(ent.r + 4, Math.min(W - ent.r - 4, ent.x + dx));
+      if (!collidesBlock(nx, ent.y, ent.r)) ent.x = nx;
+      const ny = Math.max(ent.r + 4, Math.min(H - ent.r - 4, ent.y + dy));
+      if (!collidesBlock(ent.x, ny, ent.r)) ent.y = ny;
+    }
+
+    function placeBuild(cx, cy, owner) {
+      if (cx < 0 || cx >= COLS || cy < 0 || cy >= ROWS) return false;
+      if (blockAt(cx, cy)) return false;
+      const rx = cx * CELL + CELL / 2, ry = cy * CELL + CELL / 2;
+      if (Math.hypot(rx - player.x, ry - player.y) < player.r + 14) return false;
+      if (Math.hypot(rx - bot.x, ry - bot.y) < bot.r + 14) return false;
+      blocks.push({ cx, cy, hp: 75, maxHp: 75, owner });
+      addSparks(rx, ry, owner === 'p' ? '#a855f7' : '#f43f5e', 6);
+      return true;
+    }
+
+    function addSparks(x, y, color, count = 8) {
+      for (let i = 0; i < count; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const sp = 1.5 + Math.random() * 3.5;
+        sparks.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 14 + Math.random() * 10, color });
+      }
+    }
+
+    function fireBullet(x, y, angle, owner, dmg) {
+      const spd = owner === 'p' ? 11.5 : 8.8;
+      bullets.push({
+        x: x + Math.cos(angle) * 20,
+        y: y + Math.sin(angle) * 20,
+        vx: Math.cos(angle) * spd,
+        vy: Math.sin(angle) * spd,
+        owner,
+        dmg,
+      });
+    }
+
+    function update() {
+      if (roundDelay > 0) {
+        roundDelay--;
+        if (roundDelay === 0) {
+          if (pWins >= 5 || eWins >= 5) {
+            running = false;
+            titleEl.textContent = pWins >= 5 ? 'Victory Royale!' : 'Match Over';
+            descEl.textContent = `Final score: You ${pWins} — ${eWins} CPU`;
+            startBtn.textContent = 'Play Rematch';
+            overlay.classList.remove('hidden');
+            return;
+          }
+          resetRound();
+        }
+        return;
+      }
+
+      // Player movement
+      let mx = 0, my = 0;
+      if (keys.w || keys.ArrowUp) my -= 1;
+      if (keys.s || keys.ArrowDown) my += 1;
+      if (keys.a || keys.ArrowLeft) mx -= 1;
+      if (keys.d || keys.ArrowRight) mx += 1;
+      if (mx !== 0 && my !== 0) { mx *= 0.707; my *= 0.707; }
+      moveWithCollide(player, mx * 3.6, my * 3.6);
+      player.angle = Math.atan2(mouse.y - player.y, mouse.x - player.x);
+
+      if (player.cd > 0) player.cd--;
+      if (mouse.down) {
+        if (tool === 1 && player.cd === 0) {
+          fireBullet(player.x, player.y, player.angle, 'p', 22);
+          player.cd = 13;
+        } else if (tool === 2 && player.mats >= 1) {
+          const cx = Math.floor(mouse.x / CELL), cy = Math.floor(mouse.y / CELL);
+          if (placeBuild(cx, cy, 'p')) player.mats--;
+        } else if (tool === 3 && player.mats >= 2) {
+          const cx = Math.floor(mouse.x / CELL), cy = Math.floor(mouse.y / CELL);
+          let built = 0;
+          if (placeBuild(cx, cy, 'p')) built++;
+          if (placeBuild(cx, cy - 1, 'p')) built++;
+          if (placeBuild(cx, cy + 1, 'p')) built++;
+          player.mats = Math.max(0, player.mats - built);
+          mouse.down = false;
+        }
+      }
+
+      // Bot AI: strafe, keep distance, build cover when hurt, fire bursts
+      const dist = Math.hypot(player.x - bot.x, player.y - bot.y);
+      bot.angle = Math.atan2(player.y - bot.y, player.x - bot.x);
+      bot.strafeT--;
+      if (bot.strafeT <= 0) { bot.strafeDir *= -1; bot.strafeT = 35 + Math.floor(Math.random() * 40); }
+      const moveAngle = bot.angle + (dist > 280 ? 0.25 : dist < 170 ? Math.PI - 0.35 : Math.PI / 2 * bot.strafeDir);
+      moveWithCollide(bot, Math.cos(moveAngle) * 2.5, Math.sin(moveAngle) * 2.5);
+
+      if (bot.buildCd > 0) bot.buildCd--;
+      if (bot.buildCd === 0 && (bot.hp <= 60 || Math.random() < 0.08)) {
+        const bx = Math.floor((bot.x + Math.cos(bot.angle) * 58) / CELL);
+        const by = Math.floor((bot.y + Math.sin(bot.angle) * 58) / CELL);
+        placeBuild(bx, by, 'e');
+        bot.buildCd = 110;
+      }
+      if (bot.cd > 0) bot.cd--;
+      if (bot.cd === 0) {
+        const spread = (Math.random() - 0.5) * 0.16;
+        fireBullet(bot.x, bot.y, bot.angle + spread, 'e', 14);
+        bot.cd = 32;
+      }
+
+      // Bullets
+      for (let i = bullets.length - 1; i >= 0; i--) {
+        const b = bullets[i];
+        b.x += b.vx; b.y += b.vy;
+        if (b.x < 0 || b.x > W || b.y < 0 || b.y > H) { bullets.splice(i, 1); continue; }
+
+        let hit = false;
+        for (let j = blocks.length - 1; j >= 0; j--) {
+          const bl = blocks[j];
+          const bx = bl.cx * CELL, by = bl.cy * CELL;
+          if (b.x >= bx && b.x <= bx + CELL && b.y >= by && b.y <= by + CELL) {
+            bl.hp -= b.dmg;
+            addSparks(b.x, b.y, bl.owner === 'e' ? '#f43f5e' : '#c084fc', 5);
+            if (bl.hp <= 0) blocks.splice(j, 1);
+            bullets.splice(i, 1);
+            hit = true;
+            break;
+          }
+        }
+        if (hit) continue;
+
+        if (b.owner === 'p' && Math.hypot(b.x - bot.x, b.y - bot.y) < bot.r + 4) {
+          bot.hp -= b.dmg;
+          addSparks(b.x, b.y, '#f43f5e', 10);
+          bullets.splice(i, 1);
+          if (bot.hp <= 0) {
+            pWins++;
+            roundMsg = 'Round Won!';
+            roundDelay = 65;
+          }
+        } else if (b.owner === 'e' && Math.hypot(b.x - player.x, b.y - player.y) < player.r + 4) {
+          player.hp -= b.dmg;
+          addSparks(b.x, b.y, '#a855f7', 10);
+          bullets.splice(i, 1);
+          if (player.hp <= 0) {
+            eWins++;
+            roundMsg = 'CPU Took Round';
+            roundDelay = 65;
+          }
+        }
+      }
+
+      for (let i = sparks.length - 1; i >= 0; i--) {
+        const s = sparks[i];
+        s.x += s.vx; s.y += s.vy; s.life--;
+        if (s.life <= 0) sparks.splice(i, 1);
+      }
+
+      syncHud();
+    }
+
+    function draw() {
+      ctx.fillStyle = '#120a21';
+      ctx.fillRect(0, 0, W, H);
+
+      // Subtle arena grid
+      ctx.strokeStyle = 'rgba(168, 85, 247, 0.1)';
+      ctx.lineWidth = 1;
+      for (let x = 0; x <= W; x += CELL) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+      for (let y = 0; y <= H; y += CELL) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+
+      // Build ghost preview
+      if (running && (tool === 2 || tool === 3)) {
+        const cx = Math.floor(mouse.x / CELL), cy = Math.floor(mouse.y / CELL);
+        ctx.strokeStyle = '#a855f7';
+        ctx.lineWidth = 2;
+        ctx.fillStyle = 'rgba(168, 85, 247, 0.18)';
+        const cells = tool === 2 ? [[cx, cy]] : [[cx, cy - 1], [cx, cy], [cx, cy + 1]];
+        cells.forEach(([tx, ty]) => {
+          if (tx >= 0 && tx < COLS && ty >= 0 && ty < ROWS) {
+            ctx.fillRect(tx * CELL + 2, ty * CELL + 2, CELL - 4, CELL - 4);
+            ctx.strokeRect(tx * CELL + 2, ty * CELL + 2, CELL - 4, CELL - 4);
+          }
+        });
+      }
+
+      // Blocks
+      for (const bl of blocks) {
+        const x = bl.cx * CELL, y = bl.cy * CELL;
+        const pct = Math.max(0.2, bl.hp / bl.maxHp);
+        ctx.fillStyle = bl.owner === 'p' ? '#4c1d95' : bl.owner === 'e' ? '#881337' : '#251a40';
+        ctx.fillRect(x + 2, y + 2, CELL - 4, CELL - 4);
+        ctx.strokeStyle = bl.owner === 'p' ? '#a855f7' : bl.owner === 'e' ? '#f43f5e' : '#64748b';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x + 2, y + 2, CELL - 4, CELL - 4);
+        ctx.fillStyle = 'rgba(255,255,255,0.22)';
+        ctx.fillRect(x + 6, y + CELL - 8, (CELL - 12) * pct, 3);
+      }
+
+      // Draw fighter helper
+      const drawFighter = (f, color, barrelColor) => {
+        ctx.save();
+        ctx.translate(f.x, f.y);
+        ctx.rotate(f.angle);
+        ctx.fillStyle = barrelColor;
+        ctx.fillRect(6, -4, 18, 8);
+        ctx.fillStyle = color;
+        ctx.beginPath(); ctx.arc(0, 0, f.r, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#f5f3ff'; ctx.lineWidth = 2.5; ctx.stroke();
+        ctx.restore();
+      };
+      drawFighter(player, '#a855f7', '#e9d5ff');
+      drawFighter(bot, '#f43f5e', '#fecdd3');
+
+      // Bullets
+      for (const b of bullets) {
+        ctx.fillStyle = b.owner === 'p' ? '#e879f9' : '#fb7185';
+        ctx.beginPath(); ctx.arc(b.x, b.y, 4.5, 0, Math.PI * 2); ctx.fill();
+      }
+
+      // Sparks
+      for (const s of sparks) {
+        ctx.globalAlpha = Math.max(0, s.life / 24);
+        ctx.fillStyle = s.color;
+        ctx.fillRect(s.x - 2, s.y - 2, 4, 4);
+      }
+      ctx.globalAlpha = 1;
+
+      if (roundMsg) {
+        ctx.fillStyle = 'rgba(12, 7, 23, 0.72)';
+        ctx.fillRect(0, H / 2 - 34, W, 68);
+        ctx.fillStyle = '#fff';
+        ctx.font = '800 28px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(roundMsg, W / 2, H / 2 + 10);
+      }
+    }
+
+    function loop() {
+      if (!running) return;
+      update();
+      draw();
+      raf = requestAnimationFrame(loop);
+    }
+
+    function updateMouse(e) {
+      const rect = canvas.getBoundingClientRect();
+      mouse.x = ((e.clientX - rect.left) / rect.width) * W;
+      mouse.y = ((e.clientY - rect.top) / rect.height) * H;
+    }
+
+    canvas.addEventListener('mousemove', updateMouse);
+    canvas.addEventListener('mousedown', (e) => { updateMouse(e); mouse.down = true; });
+    window.addEventListener('mouseup', () => { mouse.down = false; });
+    window.addEventListener('keydown', (e) => {
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(e.key)) e.preventDefault();
+      keys[e.key] = true; keys[e.key.toLowerCase()] = true;
+      if (e.key === '1') setTool(1);
+      if (e.key === '2') setTool(2);
+      if (e.key === '3') setTool(3);
+      if (e.key.toLowerCase() === 'q') setTool(tool === 1 ? 2 : 1);
+    });
+    window.addEventListener('keyup', (e) => { keys[e.key] = false; keys[e.key.toLowerCase()] = false; });
+    toolEls.forEach((el, idx) => el.addEventListener('click', () => setTool(idx + 1)));
+    startBtn.addEventListener('click', startMatch);
+    resetRound();
+    draw();
+  </script>
+</body>
+</html>

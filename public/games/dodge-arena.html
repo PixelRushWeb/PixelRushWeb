@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dodge Arena</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; width: 100%; overflow: hidden; background: #0c0717; color: #f5f3ff; font-family: system-ui, sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 12px; user-select: none; }
+    .hud { width: min(640px, 100%); display: flex; justify-content: space-between; font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .stage { position: relative; width: min(640px, 100%, calc((100vh - 96px) * 1.45)); aspect-ratio: 640 / 440; border: 2px solid #f43f5e; border-radius: 12px; overflow: hidden; background: #12091f; }
+    canvas { width: 100%; height: 100%; display: block; }
+    .overlay { position: absolute; inset: 0; background: rgba(12, 7, 23, 0.9); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; text-align: center; padding: 16px; }
+    .overlay.hidden { display: none; }
+    button { border: 0; border-radius: 8px; background: linear-gradient(135deg, #a855f7, #f43f5e); color: #fff; font-weight: 700; font-size: 14px; padding: 10px 24px; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <div class="hud">
+    <span>Time: <strong id="time" style="color:#a855f7;">0.0s</strong></span>
+    <span>Dash: <strong id="dash" style="color:#06b6d4;">READY</strong></span>
+    <span>Best: <strong id="best" style="color:#10b981;">0.0s</strong></span>
+  </div>
+  <div class="stage">
+    <canvas id="game" width="640" height="440"></canvas>
+    <div id="overlay" class="overlay">
+      <h1 id="title" style="font-size:30px;">Dodge Arena</h1>
+      <p id="desc" style="font-size:13px;color:#cbd5e1;">WASD / Arrows to dodge incoming crimson orbs. Press Space to dash with brief invincibility.</p>
+      <button id="startBtn" type="button">Enter Arena</button>
+    </div>
+  </div>
+  <script>
+    const canvas = document.getElementById('game'), ctx = canvas.getContext('2d');
+    const timeEl = document.getElementById('time'), dashEl = document.getElementById('dash'), bestEl = document.getElementById('best');
+    const overlay = document.getElementById('overlay'), titleEl = document.getElementById('title'), descEl = document.getElementById('desc');
+    const W = 640, H = 440;
+    let best = 0; try { best = Number(localStorage.getItem('pixelrush_dodge_best') || 0); } catch {}
+    bestEl.textContent = `${best.toFixed(1)}s`;
+    let running = false, startMs = 0, raf = null, spawnT = 0;
+    let p = { x: W/2, y: H/2, r: 12, dashCd: 0, invuln: 0 };
+    let orbs = [], keys = {};
+
+    function start() {
+      p = { x: W/2, y: H/2, r: 12, dashCd: 0, invuln: 0 };
+      orbs = []; spawnT = 15; startMs = performance.now(); running = true;
+      overlay.classList.add('hidden');
+      if (raf) cancelAnimationFrame(raf); loop();
+    }
+
+    function loop() {
+      if (!running) return;
+      const elapsed = (performance.now() - startMs) / 1000;
+      timeEl.textContent = `${elapsed.toFixed(1)}s`;
+      let mx = 0, my = 0;
+      if (keys.left) mx -= 1; if (keys.right) mx += 1; if (keys.up) my -= 1; if (keys.down) my += 1;
+      if (mx && my) { mx *= 0.707; my *= 0.707; }
+      const spd = p.invuln > 0 ? 11 : 4.6;
+      p.x = Math.max(p.r, Math.min(W - p.r, p.x + mx * spd));
+      p.y = Math.max(p.r, Math.min(H - p.r, p.y + my * spd));
+      if (p.invuln > 0) p.invuln--;
+      if (p.dashCd > 0) p.dashCd--;
+      dashEl.textContent = p.dashCd === 0 ? 'READY' : `${(p.dashCd / 60).toFixed(1)}s`;
+
+      spawnT--;
+      if (spawnT <= 0) {
+        const edge = Math.floor(Math.random() * 4);
+        const x = edge === 0 ? -12 : edge === 1 ? W + 12 : Math.random() * W;
+        const y = edge === 2 ? -12 : edge === 3 ? H + 12 : Math.random() * H;
+        const a = Math.atan2(p.y - y, p.x - x);
+        const s = 2.6 + Math.min(3.8, elapsed / 12);
+        orbs.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, r: 9 + Math.random() * 6 });
+        spawnT = Math.max(10, 34 - Math.floor(elapsed / 2));
+      }
+
+      for (let i = orbs.length - 1; i >= 0; i--) {
+        const o = orbs[i]; o.x += o.vx; o.y += o.vy;
+        if (o.x < -30 || o.x > W + 30 || o.y < -30 || o.y > H + 30) { orbs.splice(i, 1); continue; }
+        if (p.invuln === 0 && Math.hypot(o.x - p.x, o.y - p.y) < o.r + p.r - 2) {
+          running = false;
+          if (elapsed > best) { best = elapsed; try { localStorage.setItem('pixelrush_dodge_best', String(best)); } catch {} }
+          bestEl.textContent = `${best.toFixed(1)}s`;
+          titleEl.textContent = 'Eliminated!';
+          descEl.textContent = `Survived ${elapsed.toFixed(1)}s · Best ${best.toFixed(1)}s`;
+          document.getElementById('startBtn').textContent = 'Retry';
+          overlay.classList.remove('hidden'); return;
+        }
+      }
+      draw(); raf = requestAnimationFrame(loop);
+    }
+
+    function draw() {
+      ctx.fillStyle = '#12091f'; ctx.fillRect(0, 0, W, H);
+      orbs.forEach((o) => { ctx.fillStyle = '#f43f5e'; ctx.beginPath(); ctx.arc(o.x, o.y, o.r, 0, Math.PI * 2); ctx.fill(); });
+      ctx.fillStyle = p.invuln > 0 ? '#06b6d4' : '#a855f7';
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.5; ctx.stroke();
+    }
+
+    window.addEventListener('keydown', (e) => {
+      if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key)) e.preventDefault();
+      const k = e.key.toLowerCase();
+      if (k === 'arrowleft' || k === 'a') keys.left = true;
+      if (k === 'arrowright' || k === 'd') keys.right = true;
+      if (k === 'arrowup' || k === 'w') keys.up = true;
+      if (k === 'arrowdown' || k === 's') keys.down = true;
+      if (e.key === ' ' && running && p.dashCd === 0) { p.invuln = 14; p.dashCd = 95; }
+    });
+    window.addEventListener('keyup', (e) => {
+      const k = e.key.toLowerCase();
+      if (k === 'arrowleft' || k === 'a') keys.left = false;
+      if (k === 'arrowright' || k === 'd') keys.right = false;
+      if (k === 'arrowup' || k === 'w') keys.up = false;
+      if (k === 'arrowdown' || k === 's') keys.down = false;
+    });
+    document.getElementById('startBtn').onclick = start;
+    draw();
+  </script>
+</body>
+</html>

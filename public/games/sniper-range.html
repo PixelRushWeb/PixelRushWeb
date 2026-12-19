@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Neon Aim Lab</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; width: 100%; overflow: hidden; background: #0c0717; color: #f5f3ff; font-family: system-ui, sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 12px; user-select: none; }
+    .hud { width: min(680px, 100%); display: flex; justify-content: space-between; font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .stage { position: relative; width: min(680px, 100%, calc((100vh - 96px) * 1.54)); aspect-ratio: 680 / 440; border: 2px solid #f43f5e; border-radius: 12px; overflow: hidden; background: #130b22; cursor: crosshair; }
+    canvas { width: 100%; height: 100%; display: block; }
+    .overlay { position: absolute; inset: 0; background: rgba(12, 7, 23, 0.9); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; text-align: center; }
+    .overlay.hidden { display: none; }
+    button { border: 0; border-radius: 8px; background: linear-gradient(135deg, #a855f7, #f43f5e); color: #fff; font-weight: 700; font-size: 14px; padding: 10px 24px; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <div class="hud">
+    <span>Score: <strong id="score" style="color:#a855f7;">0</strong></span>
+    <span>Accuracy: <strong id="acc" style="color:#10b981;">100%</strong></span>
+    <span>Streak: <strong id="streak" style="color:#f59e0b;">0</strong></span>
+    <span>Time: <strong id="time" style="color:#f43f5e;">45s</strong></span>
+  </div>
+  <div class="stage">
+    <canvas id="game" width="680" height="440"></canvas>
+    <div id="overlay" class="overlay">
+      <h1 id="title" style="font-size:30px;">Neon Aim Lab</h1>
+      <p id="desc" style="font-size:13px;color:#cbd5e1;">Click neon targets as fast and accurately as possible for 45 seconds.<br />Bullseye center hits award double points.</p>
+      <button id="startBtn" type="button">Start Run</button>
+    </div>
+  </div>
+  <script>
+    const canvas = document.getElementById('game'), ctx = canvas.getContext('2d');
+    const scoreEl = document.getElementById('score'), accEl = document.getElementById('acc'), streakEl = document.getElementById('streak'), timeEl = document.getElementById('time');
+    const overlay = document.getElementById('overlay'), titleEl = document.getElementById('title'), descEl = document.getElementById('desc'), startBtn = document.getElementById('startBtn');
+    const W = 680, H = 440;
+    let running = false, score = 0, hits = 0, shots = 0, streak = 0, timeLeft = 45, timer = null, raf = null;
+    let targets = [], pings = [];
+
+    function spawnTarget() {
+      const r = 18 + Math.random() * 14;
+      targets.push({
+        x: r + 20 + Math.random() * (W - (r + 20) * 2),
+        y: r + 20 + Math.random() * (H - (r + 20) * 2),
+        r,
+        vx: (Math.random() - 0.5) * 2.2,
+        vy: (Math.random() - 0.5) * 2.2,
+        life: 165,
+      });
+    }
+
+    function syncHud() {
+      scoreEl.textContent = String(score);
+      streakEl.textContent = String(streak);
+      timeEl.textContent = `${timeLeft}s`;
+      accEl.textContent = `${shots === 0 ? 100 : Math.round((hits / shots) * 100)}%`;
+    }
+
+    function start() {
+      score = 0; hits = 0; shots = 0; streak = 0; timeLeft = 45;
+      targets = []; pings = [];
+      for (let i = 0; i < 3; i++) spawnTarget();
+      running = true;
+      overlay.classList.add('hidden');
+      syncHud();
+      if (timer) clearInterval(timer);
+      timer = setInterval(() => {
+        timeLeft--;
+        syncHud();
+        if (timeLeft <= 0) {
+          running = false;
+          clearInterval(timer);
+          titleEl.textContent = 'Run Complete';
+          descEl.textContent = `Score: ${score} · Accuracy: ${shots === 0 ? 0 : Math.round((hits / shots) * 100)}%`;
+          startBtn.textContent = 'Play Again';
+          overlay.classList.remove('hidden');
+        }
+      }, 1000);
+      if (raf) cancelAnimationFrame(raf);
+      loop();
+    }
+
+    canvas.addEventListener('mousedown', (e) => {
+      if (!running) return;
+      const rect = canvas.getBoundingClientRect();
+      const x = ((e.clientX - rect.left) / rect.width) * W;
+      const y = ((e.clientY - rect.top) / rect.height) * H;
+      shots++;
+      let landed = false;
+      for (let i = targets.length - 1; i >= 0; i--) {
+        const t = targets[i];
+        const d = Math.hypot(x - t.x, y - t.y);
+        if (d <= t.r) {
+          const bullseye = d <= t.r * 0.42;
+          const pts = (bullseye ? 20 : 10) + Math.min(20, streak * 2);
+          score += pts;
+          hits++;
+          streak++;
+          pings.push({ x: t.x, y: t.y, text: bullseye ? `BULLSEYE +${pts}` : `+${pts}`, color: bullseye ? '#fde047' : '#a855f7', life: 28 });
+          targets.splice(i, 1);
+          spawnTarget();
+          landed = true;
+          break;
+        }
+      }
+      if (!landed) {
+        streak = 0;
+        pings.push({ x, y, text: 'MISS', color: '#f43f5e', life: 22 });
+      }
+      syncHud();
+    });
+
+    function loop() {
+      if (!running) return;
+      ctx.fillStyle = '#130b22';
+      ctx.fillRect(0, 0, W, H);
+      ctx.strokeStyle = 'rgba(168,85,247,0.08)';
+      for (let x = 0; x < W; x += 40) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+      for (let y = 0; y < H; y += 40) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+
+      for (let i = targets.length - 1; i >= 0; i--) {
+        const t = targets[i];
+        t.x += t.vx; t.y += t.vy;
+        if (t.x < t.r + 8 || t.x > W - t.r - 8) t.vx *= -1;
+        if (t.y < t.r + 8 || t.y > H - t.r - 8) t.vy *= -1;
+        t.life--;
+        if (t.life <= 0) { targets.splice(i, 1); streak = 0; spawnTarget(); syncHud(); continue; }
+        ctx.beginPath(); ctx.arc(t.x, t.y, t.r, 0, Math.PI * 2); ctx.fillStyle = '#f43f5e'; ctx.fill();
+        ctx.beginPath(); ctx.arc(t.x, t.y, t.r * 0.72, 0, Math.PI * 2); ctx.fillStyle = '#130b22'; ctx.fill();
+        ctx.beginPath(); ctx.arc(t.x, t.y, t.r * 0.42, 0, Math.PI * 2); ctx.fillStyle = '#a855f7'; ctx.fill();
+      }
+      for (let i = pings.length - 1; i >= 0; i--) {
+        const p = pings[i];
+        p.y -= 0.8; p.life--;
+        ctx.globalAlpha = Math.max(0, p.life / 28);
+        ctx.fillStyle = p.color;
+        ctx.font = '800 13px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(p.text, p.x, p.y);
+        if (p.life <= 0) pings.splice(i, 1);
+      }
+      ctx.globalAlpha = 1;
+      raf = requestAnimationFrame(loop);
+    }
+
+    startBtn.onclick = start;
+    ctx.fillStyle = '#130b22'; ctx.fillRect(0, 0, W, H);
+  </script>
+</body>
+</html>

@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sky Hopper</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      height: 100%;
+      width: 100%;
+      overflow: hidden;
+      background: #e6eff5;
+      color: #0f172a;
+      font-family: system-ui, -apple-system, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 14px;
+      user-select: none;
+    }
+    .stage {
+      position: relative;
+      width: min(640px, 100%, calc((100vh - 56px) * 1.52));
+      aspect-ratio: 640 / 420;
+      border-radius: 12px;
+      overflow: hidden;
+      border: 2px solid #b6cad9;
+      background: #dcebf5;
+      box-shadow: 0 10px 24px rgba(15, 23, 42, 0.1);
+    }
+    canvas { width: 100%; height: 100%; display: block; cursor: pointer; }
+    .score-float {
+      position: absolute;
+      top: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      font-size: 32px;
+      font-weight: 800;
+      color: #0f172a;
+      font-variant-numeric: tabular-nums;
+      pointer-events: none;
+    }
+    .overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(220, 235, 245, 0.86);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      text-align: center;
+      padding: 20px;
+    }
+    .overlay.hidden { display: none; }
+    button {
+      border: 0;
+      border-radius: 8px;
+      background: #0284c7;
+      color: #fff;
+      font-weight: 600;
+      font-size: 14px;
+      padding: 10px 22px;
+      cursor: pointer;
+    }
+    button:hover { background: #0369a1; }
+    .hint { font-size: 12px; color: #475569; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <div class="stage">
+    <canvas id="game" width="640" height="420"></canvas>
+    <div id="score" class="score-float">0</div>
+    <div id="overlay" class="overlay">
+      <h1 id="title" style="font-size:30px;color:#0f172a;">Sky Hopper</h1>
+      <p id="desc" style="font-size:14px;color:#334155;">Click, tap, or press Space to guide the paper glider through the gates.</p>
+      <button id="startBtn" type="button">Take Off</button>
+    </div>
+  </div>
+  <div class="hint">Best score: <span id="best">0</span></div>
+
+  <script>
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+    const scoreEl = document.getElementById('score');
+    const bestEl = document.getElementById('best');
+    const overlay = document.getElementById('overlay');
+    const titleEl = document.getElementById('title');
+    const descEl = document.getElementById('desc');
+    const startBtn = document.getElementById('startBtn');
+
+    const W = canvas.width, H = canvas.height;
+    let glider = { x: 140, y: H / 2, vy: 0 };
+    let pipes = [];
+    let score = 0;
+    function readBest() {
+      try { return Number(localStorage.getItem('playdock_skyhopper_best') || 0); } catch { return 0; }
+    }
+    function writeBest(val) {
+      try { localStorage.setItem('playdock_skyhopper_best', String(val)); } catch {}
+    }
+
+    let best = readBest();
+    let running = false;
+    let frame = 0;
+    let raf = null;
+
+    bestEl.textContent = String(best);
+
+    function start() {
+      glider = { x: 140, y: H / 2, vy: -4 };
+      pipes = [];
+      score = 0;
+      frame = 0;
+      scoreEl.textContent = '0';
+      running = true;
+      overlay.classList.add('hidden');
+      if (raf) cancelAnimationFrame(raf);
+      loop();
+    }
+
+    function flap() {
+      if (!running) { start(); return; }
+      glider.vy = -7.2;
+    }
+
+    function addPipe() {
+      const gap = 132;
+      const top = 56 + Math.random() * (H - gap - 130);
+      pipes.push({ x: W + 40, w: 62, top, gap, passed: false });
+    }
+
+    function end() {
+      running = false;
+      if (score > best) {
+        best = score;
+        bestEl.textContent = String(best);
+        writeBest(best);
+      }
+      titleEl.textContent = 'Run Complete';
+      descEl.textContent = `You cleared ${score} gate${score === 1 ? '' : 's'}. Best: ${best}.`;
+      startBtn.textContent = 'Play Again';
+      overlay.classList.remove('hidden');
+    }
+
+    function loop() {
+      if (!running) return;
+      frame++;
+      if (frame % 95 === 0) addPipe();
+
+      glider.vy += 0.36;
+      glider.y += glider.vy;
+
+      for (const p of pipes) {
+        p.x -= 3.2;
+        if (!p.passed && p.x + p.w < glider.x) {
+          p.passed = true;
+          score++;
+          scoreEl.textContent = String(score);
+        }
+        const hitX = glider.x + 14 > p.x && glider.x - 14 < p.x + p.w;
+        const hitY = glider.y - 11 < p.top || glider.y + 11 > p.top + p.gap;
+        if (hitX && hitY) { draw(); end(); return; }
+      }
+      pipes = pipes.filter((p) => p.x + p.w > -20);
+
+      if (glider.y < 10 || glider.y > H - 30) { draw(); end(); return; }
+
+      draw();
+      raf = requestAnimationFrame(loop);
+    }
+
+    function draw() {
+      ctx.fillStyle = '#dcebf5';
+      ctx.fillRect(0, 0, W, H);
+
+      // Soft horizon clouds
+      ctx.fillStyle = 'rgba(255,255,255,0.65)';
+      ctx.beginPath();
+      ctx.arc(140, 120, 38, 0, Math.PI * 2);
+      ctx.arc(180, 126, 28, 0, Math.PI * 2);
+      ctx.arc(480, 96, 34, 0, Math.PI * 2);
+      ctx.arc(518, 102, 24, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Gates
+      pipes.forEach((p) => {
+        ctx.fillStyle = '#1e3a5f';
+        ctx.beginPath();
+        ctx.roundRect(p.x, 0, p.w, p.top, [0, 0, 8, 8]);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.roundRect(p.x, p.top + p.gap, p.w, H - (p.top + p.gap), [8, 8, 0, 0]);
+        ctx.fill();
+        ctx.fillStyle = '#e84c2b';
+        ctx.fillRect(p.x - 4, p.top - 10, p.w + 8, 10);
+        ctx.fillRect(p.x - 4, p.top + p.gap, p.w + 8, 10);
+      });
+
+      // Ground strip
+      ctx.fillStyle = '#84a59d';
+      ctx.fillRect(0, H - 22, W, 22);
+
+      // Paper glider
+      ctx.save();
+      ctx.translate(glider.x, glider.y);
+      ctx.rotate(Math.max(-0.45, Math.min(0.55, glider.vy * 0.06)));
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(18, 0);
+      ctx.lineTo(-14, -12);
+      ctx.lineTo(-8, 0);
+      ctx.lineTo(-14, 12);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    canvas.addEventListener('pointerdown', flap);
+    window.addEventListener('keydown', (e) => {
+      if (e.key === ' ' || e.key === 'ArrowUp') { e.preventDefault(); flap(); }
+    });
+    startBtn.addEventListener('click', start);
+    draw();
+  </script>
+</body>
+</html>

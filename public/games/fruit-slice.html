@@ -1,0 +1,431 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+<title>Neon Slash — PixelRush</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: #0b0514; color: #fff;
+    font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+    touch-action: none; user-select: none;
+  }
+  canvas { display: block; width: 100%; height: 100%; cursor: crosshair; }
+  .hud {
+    position: fixed; top: 16px; left: 16px; right: 16px;
+    display: flex; justify-content: space-between; align-items: center;
+    pointer-events: none; z-index: 2;
+  }
+  .pills { display: flex; gap: 10px; }
+  .pill {
+    padding: 6px 14px; border-radius: 10px;
+    background: rgba(15, 9, 28, 0.78);
+    border: 1px solid rgba(168, 85, 247, 0.45);
+    font-size: 13px; font-weight: 800; letter-spacing: 0.05em;
+  }
+  .pill span { color: #f43f5e; margin-left: 6px; font-variant-numeric: tabular-nums; }
+  .lives { display: flex; gap: 8px; }
+  .life {
+    width: 24px; height: 24px; border-radius: 7px;
+    border: 2px solid #f43f5e; background: rgba(244, 63, 94, 0.25);
+    display: grid; place-items: center; font-weight: 900; font-size: 13px; color: #fda4af;
+  }
+  .life.lost { opacity: 0.35; background: transparent; border-color: #6b21a8; color: #f43f5e; }
+  .overlay {
+    position: fixed; inset: 0; z-index: 4;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    background: rgba(8, 4, 16, 0.68); backdrop-filter: blur(5px);
+    text-align: center; padding: 20px;
+  }
+  .overlay.hidden { display: none; }
+  h1 {
+    font-size: clamp(32px, 6vw, 50px); font-weight: 900; letter-spacing: -0.02em;
+    background: linear-gradient(90deg, #e879f9, #f43f5e);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+    margin-bottom: 10px;
+  }
+  p { color: #cbbde2; font-size: 15px; margin-bottom: 22px; max-width: 340px; line-height: 1.45; }
+  button {
+    padding: 12px 28px; border-radius: 12px; border: 0; cursor: pointer;
+    font-size: 15px; font-weight: 800; color: #fff; letter-spacing: 0.04em;
+    background: linear-gradient(135deg, #9333ea, #e11d48);
+    box-shadow: 0 8px 28px rgba(225, 29, 72, 0.4);
+  }
+</style>
+</head>
+<body>
+<div class="hud">
+  <div class="pills">
+    <div class="pill">SCORE <span id="scoreVal">0</span></div>
+    <div class="pill">BEST <span id="bestVal">0</span></div>
+  </div>
+  <div class="lives" id="livesEl"></div>
+</div>
+<canvas id="c"></canvas>
+
+<div class="overlay" id="startOverlay">
+  <h1>NEON SLASH</h1>
+  <p>Swipe across glowing plasma fruits to slice combos. Never hit a spiked crimson bomb!</p>
+  <button id="startBtn">SLICE</button>
+</div>
+
+<div class="overlay hidden" id="overOverlay">
+  <h1 id="overTitle">ROUND OVER</h1>
+  <p id="overText">Score: 0</p>
+  <button id="restartBtn">SLASH AGAIN</button>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+  const scoreVal = document.getElementById('scoreVal');
+  const bestVal = document.getElementById('bestVal');
+  const livesEl = document.getElementById('livesEl');
+  const startOverlay = document.getElementById('startOverlay');
+  const overOverlay = document.getElementById('overOverlay');
+  const overTitle = document.getElementById('overTitle');
+  const overText = document.getElementById('overText');
+  const startBtn = document.getElementById('startBtn');
+  const restartBtn = document.getElementById('restartBtn');
+
+  const BEST_KEY = 'pixelrush_neon_slash_best';
+  function readBest() { try { return Number(localStorage.getItem(BEST_KEY) || 0) || 0; } catch { return 0; } }
+  function saveBest(v) { try { localStorage.setItem(BEST_KEY, String(v)); } catch {} }
+
+  const COLORS = ['#c084fc', '#fb7185', '#f472b6', '#38bdf8', '#facc15'];
+  let W = 800, H = 500, dpr = 1;
+  let mode = 'idle';
+  let score = 0, best = readBest(), lives = 3;
+  let spawnTimer = 0.6;
+  let items = [];
+  let halves = [];
+  let particles = [];
+  let popups = [];
+  let blade = [];
+  let pointerDown = false;
+  let lastComboTime = 0, comboCount = 0;
+  let flash = 0;
+  let lastTime = 0;
+
+  bestVal.textContent = String(best);
+
+  function renderLives() {
+    livesEl.innerHTML = '';
+    for (let i = 0; i < 3; i++) {
+      const d = document.createElement('div');
+      d.className = 'life' + (i >= lives ? ' lost' : '');
+      d.textContent = i >= lives ? 'X' : '';
+      livesEl.appendChild(d);
+    }
+  }
+
+  function resize() {
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth; H = window.innerHeight;
+    canvas.width = Math.floor(W * dpr);
+    canvas.height = Math.floor(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  function spawnWave() {
+    const count = 1 + Math.floor(Math.random() * Math.min(4, 2 + Math.floor(score / 18)));
+    for (let i = 0; i < count; i++) {
+      const isBomb = Math.random() < Math.min(0.26, 0.14 + score * 0.002);
+      const x = W * 0.15 + Math.random() * W * 0.7;
+      const vx = ((W * 0.5 - x) * 0.45) + (Math.random() - 0.5) * 140;
+      const vy = -(Math.sqrt(Math.max(400, H * 1.15)) * 22 + 120 + Math.random() * 140);
+      items.push({
+        x, y: H + 40, vx, vy,
+        r: isBomb ? 28 : 24 + Math.random() * 10,
+        rot: Math.random() * Math.PI * 2,
+        vrot: (Math.random() - 0.5) * 5,
+        color: isBomb ? '#ef4444' : COLORS[Math.floor(Math.random() * COLORS.length)],
+        isBomb, sliced: false
+      });
+    }
+  }
+
+  function burst(x, y, color, count) {
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 80 + Math.random() * 280;
+      particles.push({
+        x, y, vx: Math.cos(a) * spd, vy: Math.sin(a) * spd,
+        life: 0.4 + Math.random() * 0.45, max: 0.85,
+        r: 2.5 + Math.random() * 4.5, color
+      });
+    }
+  }
+
+  function reset() {
+    score = 0; lives = 3;
+    spawnTimer = 0.45;
+    items = []; halves = []; particles = []; popups = []; blade = [];
+    comboCount = 0; flash = 0;
+    scoreVal.textContent = '0';
+    renderLives();
+    mode = 'play';
+    startOverlay.classList.add('hidden');
+    overOverlay.classList.add('hidden');
+  }
+
+  function endGame(reason) {
+    if (mode !== 'play') return;
+    mode = 'over';
+    flash = 0.5;
+    if (score > best) {
+      best = score;
+      saveBest(best);
+      bestVal.textContent = String(best);
+    }
+    overTitle.textContent = reason === 'bomb' ? 'BOMB HIT!' : 'OUT OF LIVES';
+    overText.textContent = `Score: ${score} • Best: ${best}`;
+    overOverlay.classList.remove('hidden');
+  }
+
+  function sliceSegment(x1, y1, x2, y2) {
+    if (mode !== 'play') return;
+    for (const it of items) {
+      if (it.sliced) continue;
+      // distance from circle center to segment
+      const dx = x2 - x1, dy = y2 - y1;
+      const lenSq = dx * dx + dy * dy;
+      let t = 0;
+      if (lenSq > 0) t = Math.max(0, Math.min(1, ((it.x - x1) * dx + (it.y - y1) * dy) / lenSq));
+      const cx = x1 + t * dx, cy = y1 + t * dy;
+      const dist = Math.hypot(it.x - cx, it.y - cy);
+      if (dist <= it.r + 8) {
+        it.sliced = true;
+        if (it.isBomb) {
+          burst(it.x, it.y, '#ef4444', 36);
+          burst(it.x, it.y, '#fde047', 16);
+          endGame('bomb');
+          return;
+        }
+        const now = performance.now();
+        if (now - lastComboTime < 450) comboCount++;
+        else comboCount = 1;
+        lastComboTime = now;
+        const pts = comboCount >= 3 ? 2 : 1;
+        score += pts;
+        scoreVal.textContent = String(score);
+        burst(it.x, it.y, it.color, 18);
+        const angle = Math.atan2(dy, dx);
+        halves.push({ x: it.x, y: it.y, r: it.r, vx: it.vx - 90, vy: it.vy - 40, rot: angle, side: -1, color: it.color, life: 1.4 });
+        halves.push({ x: it.x, y: it.y, r: it.r, vx: it.vx + 90, vy: it.vy - 40, rot: angle, side: 1, color: it.color, life: 1.4 });
+        popups.push({
+          x: it.x, y: it.y - 14,
+          text: comboCount >= 3 ? `${comboCount}x +${pts}` : '+1',
+          color: comboCount >= 3 ? '#facc15' : '#f5d0fe',
+          life: 0.75
+        });
+      }
+    }
+  }
+
+  function update(dt) {
+    if (flash > 0) flash = Math.max(0, flash - dt * 1.8);
+    const grav = 780;
+
+    for (let i = blade.length - 1; i >= 0; i--) {
+      blade[i].life -= dt * 5.2;
+      if (blade[i].life <= 0) blade.splice(i, 1);
+    }
+
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const p = particles[i];
+      p.life -= dt;
+      if (p.life <= 0) { particles.splice(i, 1); continue; }
+      p.vy += 460 * dt; p.x += p.vx * dt; p.y += p.vy * dt;
+    }
+
+    for (let i = halves.length - 1; i >= 0; i--) {
+      const h = halves[i];
+      h.life -= dt;
+      if (h.life <= 0 || h.y > H + 80) { halves.splice(i, 1); continue; }
+      h.vy += grav * dt; h.x += h.vx * dt; h.y += h.vy * dt; h.rot += h.side * 3.5 * dt;
+    }
+
+    for (let i = popups.length - 1; i >= 0; i--) {
+      const p = popups[i];
+      p.life -= dt; p.y -= 48 * dt;
+      if (p.life <= 0) popups.splice(i, 1);
+    }
+
+    if (mode !== 'play') return;
+
+    spawnTimer -= dt;
+    if (spawnTimer <= 0) {
+      spawnWave();
+      spawnTimer = Math.max(0.85, 1.48 - Math.min(score, 60) * 0.008);
+    }
+
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i];
+      if (it.sliced) { items.splice(i, 1); continue; }
+      it.vy += grav * dt;
+      it.x += it.vx * dt;
+      it.y += it.vy * dt;
+      it.rot += it.vrot * dt;
+
+      if (it.y > H + 60 && it.vy > 0) {
+        items.splice(i, 1);
+        if (!it.isBomb) {
+          lives = Math.max(0, lives - 1);
+          renderLives();
+          flash = 0.25;
+          if (lives === 0) { endGame('miss'); return; }
+        }
+      }
+    }
+  }
+
+  function draw() {
+    const bg = ctx.createRadialGradient(W * 0.5, H * 0.35, 20, W * 0.5, H * 0.5, Math.max(W, H) * 0.75);
+    bg.addColorStop(0, '#1e0b38');
+    bg.addColorStop(1, '#090412');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle dojo grid
+    ctx.strokeStyle = 'rgba(168, 85, 247, 0.08)';
+    ctx.lineWidth = 1;
+    for (let x = 0; x < W; x += 56) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+    for (let y = 0; y < H; y += 56) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+
+    // Halves
+    for (const h of halves) {
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, h.life);
+      ctx.translate(h.x, h.y);
+      ctx.rotate(h.rot);
+      ctx.fillStyle = h.color;
+      ctx.beginPath();
+      ctx.arc(0, 0, h.r, h.side < 0 ? 0 : Math.PI, h.side < 0 ? Math.PI : Math.PI * 2);
+      ctx.closePath(); ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.45)';
+      ctx.fillRect(-h.r, -2, h.r * 2, 4);
+      ctx.restore();
+    }
+
+    // Active items
+    for (const it of items) {
+      ctx.save();
+      ctx.translate(it.x, it.y);
+      ctx.rotate(it.rot);
+      if (it.isBomb) {
+        ctx.shadowColor = '#ef4444';
+        ctx.shadowBlur = 18;
+        ctx.fillStyle = '#181020';
+        ctx.beginPath(); ctx.arc(0, 0, it.r, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#ef4444';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        // Spikes
+        ctx.fillStyle = '#ef4444';
+        for (let k = 0; k < 8; k++) {
+          const a = (k / 8) * Math.PI * 2;
+          ctx.beginPath();
+          ctx.arc(Math.cos(a) * it.r, Math.sin(a) * it.r, 5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.fillStyle = '#fde047';
+        ctx.font = 'bold 18px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('!', 0, 1);
+      } else {
+        ctx.shadowColor = it.color;
+        ctx.shadowBlur = 20;
+        const g = ctx.createRadialGradient(-it.r * 0.3, -it.r * 0.3, 4, 0, 0, it.r);
+        g.addColorStop(0, '#ffffff');
+        g.addColorStop(0.28, it.color);
+        g.addColorStop(1, '#240b38');
+        ctx.fillStyle = g;
+        ctx.beginPath(); ctx.arc(0, 0, it.r, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = 'rgba(255,255,255,0.65)';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Particles
+    for (const p of particles) {
+      ctx.globalAlpha = Math.max(0, p.life / p.max);
+      ctx.fillStyle = p.color;
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // Blade trail
+    if (blade.length > 1) {
+      for (let i = 1; i < blade.length; i++) {
+        const p0 = blade[i - 1], p1 = blade[i];
+        ctx.strokeStyle = `rgba(244, 63, 94, ${Math.min(1, p1.life)})`;
+        ctx.lineWidth = Math.max(1, p1.life * 11);
+        ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke();
+
+        ctx.strokeStyle = `rgba(255, 255, 255, ${Math.min(1, p1.life)})`;
+        ctx.lineWidth = Math.max(1, p1.life * 4);
+        ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke();
+      }
+    }
+
+    // Popups
+    ctx.textAlign = 'center';
+    for (const p of popups) {
+      ctx.globalAlpha = Math.min(1, p.life * 1.4);
+      ctx.font = '900 22px system-ui, sans-serif';
+      ctx.fillStyle = p.color;
+      ctx.fillText(p.text, p.x, p.y);
+    }
+    ctx.globalAlpha = 1;
+
+    if (flash > 0) {
+      ctx.fillStyle = `rgba(244, 63, 94, ${flash})`;
+      ctx.fillRect(0, 0, W, H);
+    }
+  }
+
+  function loop(ts) {
+    if (!lastTime) lastTime = ts;
+    const dt = Math.min(0.05, (ts - lastTime) / 1000);
+    lastTime = ts;
+    update(dt);
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  function handleMove(x, y) {
+    if (!pointerDown) return;
+    if (blade.length > 0) {
+      const prev = blade[blade.length - 1];
+      sliceSegment(prev.x, prev.y, x, y);
+    }
+    blade.push({ x, y, life: 1 });
+    if (blade.length > 20) blade.shift();
+  }
+
+  canvas.addEventListener('pointerdown', (e) => {
+    pointerDown = true;
+    blade = [{ x: e.clientX, y: e.clientY, life: 1 }];
+  });
+  window.addEventListener('pointermove', (e) => handleMove(e.clientX, e.clientY));
+  window.addEventListener('pointerup', () => { pointerDown = false; });
+  startBtn.addEventListener('click', reset);
+  restartBtn.addEventListener('click', reset);
+  window.addEventListener('resize', resize);
+
+  resize();
+  renderLives();
+  draw();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

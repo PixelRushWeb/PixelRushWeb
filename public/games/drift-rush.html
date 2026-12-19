@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cyber Drift</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; width: 100%; overflow: hidden; background: #0c0717; color: #f5f3ff; font-family: system-ui, sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 12px; user-select: none; }
+    .hud { width: min(460px, 100%); display: flex; justify-content: space-between; font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .stage { position: relative; width: min(460px, 100%, calc((100vh - 96px) * 0.85)); aspect-ratio: 460 / 540; border: 2px solid #a855f7; border-radius: 12px; overflow: hidden; background: #140c24; }
+    canvas { width: 100%; height: 100%; display: block; }
+    .overlay { position: absolute; inset: 0; background: rgba(12, 7, 23, 0.9); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; text-align: center; padding: 16px; }
+    .overlay.hidden { display: none; }
+    button { border: 0; border-radius: 8px; background: linear-gradient(135deg, #a855f7, #f43f5e); color: #fff; font-weight: 700; font-size: 14px; padding: 10px 24px; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <div class="hud">
+    <span>Score: <strong id="score" style="color:#a855f7;">0</strong></span>
+    <span>Speed: <strong id="speed" style="color:#f43f5e;">1.0x</strong></span>
+    <span>Best: <strong id="best" style="color:#10b981;">0</strong></span>
+  </div>
+  <div class="stage">
+    <canvas id="game" width="460" height="540"></canvas>
+    <div id="overlay" class="overlay">
+      <h1 id="title" style="font-size:30px;">Cyber Drift</h1>
+      <p id="desc" style="font-size:13px;color:#cbd5e1;">Left/Right or A/D to weave between neon highway traffic.<br />Grab purple boost orbs for bonus points.</p>
+      <button id="startBtn" type="button">Drive</button>
+    </div>
+  </div>
+  <script>
+    const canvas = document.getElementById('game'), ctx = canvas.getContext('2d');
+    const scoreEl = document.getElementById('score'), speedEl = document.getElementById('speed'), bestEl = document.getElementById('best');
+    const overlay = document.getElementById('overlay'), titleEl = document.getElementById('title'), descEl = document.getElementById('desc');
+    const W = 460, H = 540, LANES = 4, LW = W / LANES;
+    let best = 0;
+    try { best = Number(localStorage.getItem('pixelrush_drift_best') || 0); } catch {}
+    bestEl.textContent = String(best);
+
+    let running = false, score = 0, spd = 5, laneOffset = 0, spawnT = 0, raf = null;
+    let car = { x: W / 2, y: H - 86, w: 40, h: 66 };
+    let keys = {}, traffic = [], orbs = [];
+
+    function start() {
+      score = 0; spd = 5; spawnT = 30; traffic = []; orbs = [];
+      car = { x: W / 2, y: H - 86, w: 40, h: 66 };
+      running = true; overlay.classList.add('hidden');
+      if (raf) cancelAnimationFrame(raf);
+      loop();
+    }
+
+    function loop() {
+      if (!running) return;
+      if (keys.left) car.x = Math.max(26, car.x - 6.5);
+      if (keys.right) car.x = Math.min(W - 26, car.x + 6.5);
+      spd = 5 + Math.min(8, score / 450);
+      laneOffset = (laneOffset + spd * 1.6) % 60;
+      score += 1;
+      spawnT--;
+      if (spawnT <= 0) {
+        const l = Math.floor(Math.random() * LANES);
+        traffic.push({ x: l * LW + LW / 2, y: -70, w: 42, h: 68, color: Math.random() > 0.5 ? '#f43f5e' : '#e11d48' });
+        if (Math.random() < 0.32) {
+          const ol = (l + 1 + Math.floor(Math.random() * 2)) % LANES;
+          orbs.push({ x: ol * LW + LW / 2, y: -40, r: 12 });
+        }
+        spawnT = Math.max(24, 52 - Math.floor(score / 180));
+      }
+
+      for (let i = traffic.length - 1; i >= 0; i--) {
+        const t = traffic[i];
+        t.y += spd;
+        if (Math.abs(t.x - car.x) < (t.w + car.w) * 0.44 && Math.abs(t.y - car.y) < (t.h + car.h) * 0.44) {
+          running = false;
+          if (score > best) { best = score; try { localStorage.setItem('pixelrush_drift_best', String(best)); } catch {} }
+          bestEl.textContent = String(best);
+          titleEl.textContent = 'Crashed!';
+          descEl.textContent = `Score: ${score} · Best: ${best}`;
+          document.getElementById('startBtn').textContent = 'Drive Again';
+          overlay.classList.remove('hidden');
+          return;
+        }
+        if (t.y > H + 80) traffic.splice(i, 1);
+      }
+      for (let i = orbs.length - 1; i >= 0; i--) {
+        const o = orbs[i]; o.y += spd;
+        if (Math.hypot(o.x - car.x, o.y - car.y) < 34) { score += 100; orbs.splice(i, 1); continue; }
+        if (o.y > H + 30) orbs.splice(i, 1);
+      }
+
+      scoreEl.textContent = String(score);
+      speedEl.textContent = `${(spd / 5).toFixed(1)}x`;
+      draw();
+      raf = requestAnimationFrame(loop);
+    }
+
+    function draw() {
+      ctx.fillStyle = '#140c24'; ctx.fillRect(0, 0, W, H);
+      ctx.strokeStyle = 'rgba(168,85,247,0.35)'; ctx.lineWidth = 4;
+      for (let i = 1; i < LANES; i++) {
+        ctx.setLineDash([28, 32]); ctx.lineDashOffset = -laneOffset;
+        ctx.beginPath(); ctx.moveTo(i * LW, 0); ctx.lineTo(i * LW, H); ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      orbs.forEach((o) => { ctx.fillStyle = '#c084fc'; ctx.beginPath(); ctx.arc(o.x, o.y, o.r, 0, Math.PI * 2); ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke(); });
+      traffic.forEach((t) => { ctx.fillStyle = t.color; ctx.fillRect(t.x - t.w/2, t.y - t.h/2, t.w, t.h); ctx.fillStyle = '#0c0717'; ctx.fillRect(t.x - t.w/2 + 6, t.y + 8, t.w - 12, 16); });
+      ctx.fillStyle = '#a855f7'; ctx.fillRect(car.x - car.w/2, car.y - car.h/2, car.w, car.h);
+      ctx.fillStyle = '#fde047'; ctx.fillRect(car.x - car.w/2 + 5, car.y - car.h/2 + 4, 8, 6); ctx.fillRect(car.x + car.w/2 - 13, car.y - car.h/2 + 4, 8, 6);
+      ctx.fillStyle = '#0c0717'; ctx.fillRect(car.x - car.w/2 + 6, car.y - 16, car.w - 12, 18);
+    }
+
+    window.addEventListener('keydown', (e) => {
+      if (['ArrowLeft', 'ArrowRight'].includes(e.key)) e.preventDefault();
+      if (e.key === 'ArrowLeft' || e.key.toLowerCase() === 'a') keys.left = true;
+      if (e.key === 'ArrowRight' || e.key.toLowerCase() === 'd') keys.right = true;
+    });
+    window.addEventListener('keyup', (e) => {
+      if (e.key === 'ArrowLeft' || e.key.toLowerCase() === 'a') keys.left = false;
+      if (e.key === 'ArrowRight' || e.key.toLowerCase() === 'd') keys.right = false;
+    });
+    document.getElementById('startBtn').onclick = start;
+    draw();
+  </script>
+</body>
+</html>

@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tic-Tac-Toe</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      height: 100%;
+      width: 100%;
+      overflow: hidden;
+      background: #f5f3ee;
+      color: #111827;
+      font-family: system-ui, -apple-system, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+      padding: 16px;
+    }
+    .header {
+      width: 100%;
+      max-width: 340px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 14px;
+      font-weight: 700;
+    }
+    .mode-group { display: flex; gap: 6px; }
+    button.mode {
+      border: 1px solid #cbd5e1;
+      background: #fff;
+      color: #334155;
+      border-radius: 6px;
+      padding: 5px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.mode.active { background: #111827; border-color: #111827; color: #fff; }
+    .board {
+      width: min(320px, 100%, calc(100vh - 150px));
+      aspect-ratio: 1 / 1;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+    }
+    .sq {
+      border: 2px solid #d6d3cb;
+      border-radius: 12px;
+      background: #ffffff;
+      font-size: clamp(40px, 9vw, 60px);
+      font-weight: 800;
+      cursor: pointer;
+      transition: transform 0.12s ease, background 0.12s ease;
+    }
+    .sq:hover:not(:disabled) { background: #faf8f4; transform: scale(1.02); }
+    .sq.x { color: #dc2626; }
+    .sq.o { color: #0f766e; }
+    .sq.win { background: #fef3c7; border-color: #d97706; }
+    .footer {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      font-size: 14px;
+      font-weight: 600;
+    }
+    button.reset {
+      border: 0;
+      border-radius: 8px;
+      background: #dc2626;
+      color: #fff;
+      padding: 8px 18px;
+      font-weight: 600;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .score { font-size: 12px; color: #64748b; font-variant-numeric: tabular-nums; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <span id="turn">Turn: X</span>
+    <div class="mode-group">
+      <button id="cpuBtn" class="mode active" type="button">vs CPU</button>
+      <button id="pvpBtn" class="mode" type="button">2 Players</button>
+    </div>
+  </div>
+  <div id="board" class="board" aria-label="Tic-Tac-Toe board"></div>
+  <div class="footer">
+    <span class="score" id="score">X: 0 · O: 0 · Draw: 0</span>
+    <button id="resetBtn" class="reset" type="button">New Round</button>
+  </div>
+
+  <script>
+    const LINES = [
+      [0,1,2],[3,4,5],[6,7,8],
+      [0,3,6],[1,4,7],[2,5,8],
+      [0,4,8],[2,4,6]
+    ];
+    const boardEl = document.getElementById('board');
+    const turnEl = document.getElementById('turn');
+    const scoreEl = document.getElementById('score');
+    const cpuBtn = document.getElementById('cpuBtn');
+    const pvpBtn = document.getElementById('pvpBtn');
+    const resetBtn = document.getElementById('resetBtn');
+
+    let cells = Array(9).fill('');
+    let turn = 'X';
+    let vsCpu = true;
+    let done = false;
+    let winLine = [];
+    let tally = { X: 0, O: 0, D: 0 };
+
+    function winner(b) {
+      for (const line of LINES) {
+        const [a, c, d] = line;
+        if (b[a] && b[a] === b[c] && b[a] === b[d]) return { mark: b[a], line };
+      }
+      if (b.every(Boolean)) return { mark: 'D', line: [] };
+      return null;
+    }
+
+    function cpuMove() {
+      const empties = cells.map((v, i) => (v ? -1 : i)).filter((i) => i >= 0);
+      if (!empties.length) return;
+      for (const i of empties) {
+        const b = [...cells]; b[i] = 'O';
+        if (winner(b)?.mark === 'O') { play(i); return; }
+      }
+      for (const i of empties) {
+        const b = [...cells]; b[i] = 'X';
+        if (winner(b)?.mark === 'X') { play(i); return; }
+      }
+      if (empties.includes(4)) { play(4); return; }
+      const corners = [0,2,6,8].filter((i) => empties.includes(i));
+      play(corners.length ? corners[Math.floor(Math.random() * corners.length)] : empties[0]);
+    }
+
+    function play(i) {
+      if (done || cells[i]) return;
+      cells[i] = turn;
+      const res = winner(cells);
+      if (res) {
+        done = true;
+        winLine = res.line;
+        tally[res.mark]++;
+        turnEl.textContent = res.mark === 'D' ? 'It is a draw!' : `${res.mark} wins!`;
+        render();
+        return;
+      }
+      turn = turn === 'X' ? 'O' : 'X';
+      turnEl.textContent = `Turn: ${turn}`;
+      render();
+      if (vsCpu && turn === 'O' && !done) {
+        setTimeout(cpuMove, 320);
+      }
+    }
+
+    function render() {
+      scoreEl.textContent = `X: ${tally.X} · O: ${tally.O} · Draw: ${tally.D}`;
+      boardEl.innerHTML = '';
+      cells.forEach((v, i) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'sq' + (v ? ' ' + v.toLowerCase() : '') + (winLine.includes(i) ? ' win' : '');
+        btn.textContent = v;
+        btn.disabled = Boolean(v) || done || (vsCpu && turn === 'O');
+        btn.setAttribute('aria-label', `Square ${i + 1}${v ? ', ' + v : ''}`);
+        btn.addEventListener('click', () => play(i));
+        boardEl.appendChild(btn);
+      });
+    }
+
+    function reset() {
+      cells = Array(9).fill('');
+      turn = 'X';
+      done = false;
+      winLine = [];
+      turnEl.textContent = 'Turn: X';
+      render();
+    }
+
+    cpuBtn.addEventListener('click', () => { vsCpu = true; cpuBtn.classList.add('active'); pvpBtn.classList.remove('active'); reset(); });
+    pvpBtn.addEventListener('click', () => { vsCpu = false; pvpBtn.classList.add('active'); cpuBtn.classList.remove('active'); reset(); });
+    resetBtn.addEventListener('click', reset);
+    reset();
+  </script>
+</body>
+</html>

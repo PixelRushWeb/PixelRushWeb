@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Snake Classic</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      height: 100%;
+      width: 100%;
+      overflow: hidden;
+      background: #f4efe6;
+      color: #1c1917;
+      font-family: system-ui, -apple-system, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      padding: 16px;
+      user-select: none;
+    }
+    .hud {
+      width: 100%;
+      max-width: 440px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 14px;
+      font-weight: 600;
+    }
+    .scores { display: flex; gap: 18px; font-variant-numeric: tabular-nums; }
+    .scores span strong { color: #0f766e; }
+    .board-wrap {
+      position: relative;
+      width: min(440px, 100%, calc(100vh - 110px));
+      aspect-ratio: 1 / 1;
+      background: #faf6ee;
+      border: 2px solid #cbd5c0;
+      border-radius: 10px;
+      overflow: hidden;
+      box-shadow: 0 8px 24px rgba(28, 25, 23, 0.08);
+    }
+    canvas { display: block; width: 100%; height: 100%; }
+    .overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(244, 239, 230, 0.9);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      text-align: center;
+      padding: 20px;
+    }
+    .overlay.hidden { display: none; }
+    .overlay h1 { font-size: 28px; letter-spacing: -0.02em; color: #111827; }
+    .overlay p { font-size: 14px; color: #57534e; max-width: 280px; line-height: 1.5; }
+    button {
+      border: 0;
+      border-radius: 8px;
+      background: #0f766e;
+      color: #fff;
+      font-weight: 600;
+      font-size: 14px;
+      padding: 10px 22px;
+      cursor: pointer;
+      transition: transform 0.12s ease, background 0.12s ease;
+    }
+    button:hover { background: #115e59; }
+    button:active { transform: scale(0.97); }
+    button.secondary {
+      background: transparent;
+      color: #44403c;
+      border: 1px solid #d6d3d1;
+      padding: 6px 12px;
+      font-size: 12px;
+    }
+    button.secondary:hover { background: #e7e5e4; }
+    .hint { font-size: 12px; color: #78716c; }
+  </style>
+</head>
+<body>
+  <div class="hud">
+    <div class="scores">
+      <span>Score: <strong id="score">0</strong></span>
+      <span>Best: <strong id="best">0</strong></span>
+    </div>
+    <button id="muteBtn" class="secondary" type="button">Sound: On</button>
+  </div>
+
+  <div class="board-wrap">
+    <canvas id="game" width="440" height="440"></canvas>
+    <div id="overlay" class="overlay">
+      <h1 id="overlayTitle">Snake Classic</h1>
+      <p id="overlayText">Use arrow keys or WASD to collect apples and grow your snake.</p>
+      <button id="startBtn" type="button">Start Game</button>
+    </div>
+  </div>
+  <div class="hint">Arrows / WASD to steer · Space to start or restart</div>
+
+  <script>
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+    const scoreEl = document.getElementById('score');
+    const bestEl = document.getElementById('best');
+    const overlay = document.getElementById('overlay');
+    const overlayTitle = document.getElementById('overlayTitle');
+    const overlayText = document.getElementById('overlayText');
+    const startBtn = document.getElementById('startBtn');
+    const muteBtn = document.getElementById('muteBtn');
+
+    const GRID = 20;
+    const CELL = canvas.width / GRID;
+    let snake = [];
+    let dir = { x: 1, y: 0 };
+    let nextDir = { x: 1, y: 0 };
+    let food = { x: 14, y: 10 };
+    let score = 0;
+    function readBest() {
+      try { return Number(localStorage.getItem('playdock_snake_best') || 0); } catch { return 0; }
+    }
+    function writeBest(val) {
+      try { localStorage.setItem('playdock_snake_best', String(val)); } catch {}
+    }
+
+    let best = readBest();
+    let running = false;
+    let loopTimer = null;
+    let muted = false;
+    let audioCtx = null;
+
+    bestEl.textContent = best;
+
+    function beep(freq, dur, type = 'sine') {
+      if (muted) return;
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const o = audioCtx.createOscillator();
+        const g = audioCtx.createGain();
+        o.type = type;
+        o.frequency.value = freq;
+        g.gain.setValueAtTime(0.08, audioCtx.currentTime);
+        g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
+        o.connect(g);
+        g.connect(audioCtx.destination);
+        o.start();
+        o.stop(audioCtx.currentTime + dur);
+      } catch {}
+    }
+
+    function placeFood() {
+      const open = [];
+      for (let y = 0; y < GRID; y++) {
+        for (let x = 0; x < GRID; x++) {
+          if (!snake.some((s) => s.x === x && s.y === y)) {
+            open.push({ x, y });
+          }
+        }
+      }
+      if (open.length === 0) return null;
+      return open[Math.floor(Math.random() * open.length)];
+    }
+
+    function resetGame() {
+      snake = [
+        { x: 6, y: 10 },
+        { x: 5, y: 10 },
+        { x: 4, y: 10 },
+      ];
+      dir = { x: 1, y: 0 };
+      nextDir = { x: 1, y: 0 };
+      food = placeFood();
+      score = 0;
+      scoreEl.textContent = '0';
+      running = true;
+      overlay.classList.add('hidden');
+      if (loopTimer) clearInterval(loopTimer);
+      loopTimer = setInterval(tick, 120);
+      draw();
+    }
+
+    function gameOver(won) {
+      running = false;
+      clearInterval(loopTimer);
+      if (score > best) {
+        best = score;
+        writeBest(best);
+        bestEl.textContent = String(best);
+      }
+      beep(won ? 660 : 180, 0.25, won ? 'triangle' : 'sawtooth');
+      overlayTitle.textContent = won ? 'You Win!' : 'Game Over';
+      overlayText.textContent = `Final score: ${score}. Press Space or click below to play again.`;
+      startBtn.textContent = 'Play Again';
+      overlay.classList.remove('hidden');
+    }
+
+    function tick() {
+      if (!running) return;
+      dir = nextDir;
+      const head = { x: snake[0].x + dir.x, y: snake[0].y + dir.y };
+      if (head.x < 0 || head.x >= GRID || head.y < 0 || head.y >= GRID) {
+        return gameOver(false);
+      }
+      if (snake.some((s) => s.x === head.x && s.y === head.y)) {
+        return gameOver(false);
+      }
+      snake.unshift(head);
+      if (food && head.x === food.x && head.y === food.y) {
+        score += 10;
+        scoreEl.textContent = String(score);
+        beep(520 + Math.min(score * 3, 280), 0.08, 'triangle');
+        food = placeFood();
+        if (!food) return gameOver(true);
+        if (score % 50 === 0 && score <= 300) {
+          clearInterval(loopTimer);
+          loopTimer = setInterval(tick, Math.max(68, 120 - (score / 50) * 8));
+        }
+      } else {
+        snake.pop();
+      }
+      draw();
+    }
+
+    function draw() {
+      ctx.fillStyle = '#faf6ee';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      for (let y = 0; y < GRID; y++) {
+        for (let x = 0; x < GRID; x++) {
+          ctx.fillStyle = (x + y) % 2 === 0 ? '#f6f0e4' : '#efe7d8';
+          ctx.fillRect(x * CELL, y * CELL, CELL, CELL);
+        }
+      }
+
+      if (food) {
+        const fx = food.x * CELL + CELL / 2;
+        const fy = food.y * CELL + CELL / 2;
+        ctx.fillStyle = '#dc4428';
+        ctx.beginPath();
+        ctx.arc(fx, fy + 1, CELL * 0.36, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#4d7c0f';
+        ctx.beginPath();
+        ctx.ellipse(fx + 3, fy - CELL * 0.32, 4, 2.2, -0.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      snake.forEach((seg, i) => {
+        const pad = i === 0 ? 1 : 2;
+        ctx.fillStyle = i === 0 ? '#065f46' : i % 2 === 0 ? '#0d9488' : '#0f766e';
+        ctx.beginPath();
+        ctx.roundRect(seg.x * CELL + pad, seg.y * CELL + pad, CELL - pad * 2, CELL - pad * 2, 5);
+        ctx.fill();
+        if (i === 0) {
+          ctx.fillStyle = '#fefce8';
+          const ex = seg.x * CELL + CELL / 2 + dir.x * 4;
+          const ey = seg.y * CELL + CELL / 2 + dir.y * 4;
+          const ox = dir.y * 4;
+          const oy = dir.x * 4;
+          ctx.beginPath();
+          ctx.arc(ex + ox, ey + oy, 2.2, 0, Math.PI * 2);
+          ctx.arc(ex - ox, ey - oy, 2.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      });
+    }
+
+    window.addEventListener('keydown', (e) => {
+      const k = e.key.toLowerCase();
+      if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(k)) {
+        e.preventDefault();
+      }
+      if (k === ' ' && !running) {
+        resetGame();
+        return;
+      }
+      if ((k === 'arrowup' || k === 'w') && dir.y === 0) nextDir = { x: 0, y: -1 };
+      if ((k === 'arrowdown' || k === 's') && dir.y === 0) nextDir = { x: 0, y: 1 };
+      if ((k === 'arrowleft' || k === 'a') && dir.x === 0) nextDir = { x: -1, y: 0 };
+      if ((k === 'arrowright' || k === 'd') && dir.x === 0) nextDir = { x: 1, y: 0 };
+    });
+
+    let touchStart = null;
+    canvas.addEventListener('touchstart', (e) => {
+      touchStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    }, { passive: true });
+    canvas.addEventListener('touchend', (e) => {
+      if (!touchStart) return;
+      const dx = e.changedTouches[0].clientX - touchStart.x;
+      const dy = e.changedTouches[0].clientY - touchStart.y;
+      touchStart = null;
+      if (Math.abs(dx) < 20 && Math.abs(dy) < 20) return;
+      if (Math.abs(dx) > Math.abs(dy)) {
+        if (dx > 0 && dir.x === 0) nextDir = { x: 1, y: 0 };
+        if (dx < 0 && dir.x === 0) nextDir = { x: -1, y: 0 };
+      } else {
+        if (dy > 0 && dir.y === 0) nextDir = { x: 0, y: 1 };
+        if (dy < 0 && dir.y === 0) nextDir = { x: 0, y: -1 };
+      }
+    }, { passive: true });
+
+    startBtn.addEventListener('click', resetGame);
+    muteBtn.addEventListener('click', () => {
+      muted = !muted;
+      muteBtn.textContent = muted ? 'Sound: Off' : 'Sound: On';
+    });
+
+    draw();
+  </script>
+</body>
+</html>

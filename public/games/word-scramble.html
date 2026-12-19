@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Word Scramble</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; width: 100%; overflow: hidden; background: #140d21; color: #f5f3ff; font-family: system-ui, sans-serif; display: flex; align-items: center; justify-content: center; padding: 20px; }
+    .card { width: min(440px, 100%); background: #1e1333; border: 2px solid #4c1d95; border-radius: 16px; padding: 28px; text-align: center; display: flex; flex-direction: column; gap: 16px; }
+    .word { font-size: clamp(28px, 6vw, 40px); font-weight: 800; letter-spacing: 0.14em; color: #f43f5e; }
+    input { width: 100%; border: 1px solid #5b21b6; border-radius: 10px; background: #110b1d; color: #fff; font-size: 16px; padding: 11px 14px; text-align: center; text-transform: uppercase; }
+    .row { display: flex; gap: 10px; justify-content: center; }
+    button { border: 0; border-radius: 8px; padding: 9px 18px; font-weight: 700; cursor: pointer; background: linear-gradient(135deg, #a855f7, #f43f5e); color: #fff; }
+    button.alt { background: #2e1d4d; }
+    .meta { font-size: 13px; color: #c4b5fd; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="meta">Score: <strong id="score">0</strong> · Streak: <strong id="streak">0</strong></div>
+    <div class="word" id="scrambled">PIXEL</div>
+    <div class="meta" id="hint">Hint: gaming word</div>
+    <form id="form" style="display:flex;flex-direction:column;gap:12px;">
+      <input id="guess" type="text" placeholder="Type unscrambled word" autocomplete="off" />
+      <div class="row">
+        <button type="submit">Check</button>
+        <button id="skipBtn" type="button" class="alt">Skip</button>
+      </div>
+    </form>
+    <div class="meta" id="msg" style="min-height:18px;"></div>
+  </div>
+  <script>
+    const WORDS = [
+      ['ARCADE', 'Classic coin-op hall'], ['PIXEL', 'Tiny screen dot'], ['COMBO', 'Chained moves'],
+      ['PORTAL', 'Glowing doorway'], ['ROCKET', 'Flies to space'], ['SHIELD', 'Blocks attacks'],
+      ['LEVEL', 'Game stage'], ['TURBO', 'Speed boost'], ['PUZZLE', 'Brain teaser'],
+      ['JOYSTICK', 'Arcade controller'], ['LASER', 'Light beam'], ['DRAGON', 'Fire breather'],
+      ['QUEST', 'Hero mission'], ['TROPHY', 'Win prize'], ['RUSH', 'High-speed run'],
+    ];
+    let current = '', score = 0, streak = 0;
+    const scrambledEl = document.getElementById('scrambled'), hintEl = document.getElementById('hint');
+    const scoreEl = document.getElementById('score'), streakEl = document.getElementById('streak');
+    const msgEl = document.getElementById('msg'), guessEl = document.getElementById('guess');
+    function shuffle(w) {
+      let s = w;
+      while (s === w) s = w.split('').sort(() => Math.random() - 0.5).join('');
+      return s;
+    }
+    function nextWord() {
+      const [w, h] = WORDS[Math.floor(Math.random() * WORDS.length)];
+      current = w; scrambledEl.textContent = shuffle(w); hintEl.textContent = `Hint: ${h}`;
+      guessEl.value = ''; guessEl.focus();
+    }
+    document.getElementById('form').onsubmit = (e) => {
+      e.preventDefault();
+      if (guessEl.value.trim().toUpperCase() === current) {
+        score += 10 + streak * 2; streak++; msgEl.textContent = 'Correct!';
+        scoreEl.textContent = String(score); streakEl.textContent = String(streak); nextWord();
+      } else {
+        streak = 0; streakEl.textContent = '0'; msgEl.textContent = 'Not quite — try again!';
+      }
+    };
+    document.getElementById('skipBtn').onclick = () => { streak = 0; streakEl.textContent = '0'; msgEl.textContent = `Skipped (${current}).`; nextWord(); };
+    nextWord();
+  </script>
+</body>
+</html>

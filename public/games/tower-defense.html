@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Core Guard</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; width: 100%; overflow: hidden; background: #0c0717; color: #f5f3ff; font-family: system-ui, sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 10px; user-select: none; }
+    .hud { width: min(680px, 100%); display: flex; justify-content: space-between; align-items: center; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; gap: 8px; }
+    .btn-sm { background: #1c1233; border: 1px solid #4c2e80; color: #f5f3ff; border-radius: 7px; padding: 5px 10px; font-size: 12px; font-weight: 700; cursor: pointer; }
+    .btn-sm.active { border-color: #a855f7; background: #3b1f6e; }
+    .stage { position: relative; width: min(680px, 100%, calc((100vh - 104px) * 1.62)); aspect-ratio: 680 / 420; border: 2px solid #7c3aed; border-radius: 12px; overflow: hidden; background: #130b22; cursor: pointer; }
+    canvas { width: 100%; height: 100%; display: block; }
+    .overlay { position: absolute; inset: 0; background: rgba(12, 7, 23, 0.9); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; text-align: center; padding: 16px; }
+    .overlay.hidden { display: none; }
+    .primary { border: 0; border-radius: 8px; background: linear-gradient(135deg, #a855f7, #f43f5e); color: #fff; font-weight: 700; font-size: 14px; padding: 10px 24px; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <div class="hud">
+    <span>Gold: <strong id="gold" style="color:#f59e0b;">120</strong></span>
+    <span>Wave: <strong id="wave" style="color:#a855f7;">1</strong></span>
+    <span>Core HP: <strong id="hp" style="color:#f43f5e;">10</strong></span>
+    <div style="display:flex;gap:6px;">
+      <button id="tPulse" type="button" class="btn-sm active">Pulse (50g)</button>
+      <button id="tLaser" type="button" class="btn-sm">Laser (90g)</button>
+      <button id="sendWave" type="button" class="btn-sm">Next Wave</button>
+    </div>
+  </div>
+  <div class="stage">
+    <canvas id="game" width="680" height="420"></canvas>
+    <div id="overlay" class="overlay">
+      <h1 id="title" style="font-size:30px;">Core Guard</h1>
+      <p id="desc" style="font-size:13px;color:#cbd5e1;">Click any empty tile off the neon path to build Pulse or Laser turrets and defend your core.</p>
+      <button id="startBtn" type="button" class="primary">Defend Core</button>
+    </div>
+  </div>
+  <script>
+    const canvas = document.getElementById('game'), ctx = canvas.getContext('2d');
+    const goldEl = document.getElementById('gold'), waveEl = document.getElementById('wave'), hpEl = document.getElementById('hp');
+    const overlay = document.getElementById('overlay'), titleEl = document.getElementById('title'), descEl = document.getElementById('desc');
+    const tPulseBtn = document.getElementById('tPulse'), tLaserBtn = document.getElementById('tLaser');
+    const W = 680, H = 420, CS = 40;
+    const PATH = [[0,5],[1,5],[2,5],[3,5],[3,4],[3,3],[3,2],[4,2],[5,2],[6,2],[7,2],[7,3],[7,4],[7,5],[7,6],[7,7],[7,8],[8,8],[9,8],[10,8],[11,8],[11,7],[11,6],[11,5],[12,5],[13,5],[14,5],[15,5],[16,5]];
+    const pathSet = new Set(PATH.map(([x,y]) => `${x},${y}`));
+    let running = false, gold = 120, wave = 1, coreHp = 10, selected = 'pulse', raf = null;
+    let turrets = [], enemies = [], shots = [], spawnQueue = 0, spawnT = 0;
+
+    function syncHud() { goldEl.textContent = String(gold); waveEl.textContent = String(wave); hpEl.textContent = String(coreHp); }
+    function selectType(type) { selected = type; tPulseBtn.classList.toggle('active', type === 'pulse'); tLaserBtn.classList.toggle('active', type === 'laser'); }
+    function startWave() { if (!running || spawnQueue > 0 || enemies.length > 0) return; spawnQueue = 5 + wave * 3; spawnT = 10; }
+    function start() {
+      gold = 120; wave = 1; coreHp = 10; turrets = []; enemies = []; shots = []; spawnQueue = 8; spawnT = 15;
+      running = true; overlay.classList.add('hidden'); syncHud();
+      if (raf) cancelAnimationFrame(raf); loop();
+    }
+
+    canvas.addEventListener('click', (e) => {
+      if (!running) return;
+      const r = canvas.getBoundingClientRect();
+      const gx = Math.floor(((e.clientX - r.left) / r.width) * W / CS);
+      const gy = Math.floor(((e.clientY - r.top) / r.height) * H / CS);
+      if (pathSet.has(`${gx},${gy}`) || turrets.some((t) => t.gx === gx && t.gy === gy)) return;
+      const cost = selected === 'pulse' ? 50 : 90;
+      if (gold < cost) return;
+      gold -= cost;
+      turrets.push({ gx, gy, x: gx * CS + CS/2, y: gy * CS + CS/2, type: selected, range: selected === 'pulse' ? 120 : 170, dmg: selected === 'pulse' ? 18 : 42, cd: 0, maxCd: selected === 'pulse' ? 24 : 46 });
+      syncHud();
+    });
+
+    function loop() {
+      if (!running) return;
+      if (spawnQueue > 0) {
+        spawnT--;
+        if (spawnT <= 0) {
+          enemies.push({ idx: 0, x: -10, y: PATH[0][1] * CS + CS/2, hp: 35 + wave * 20, maxHp: 35 + wave * 20, spd: 1.4 + Math.min(1.6, wave * 0.14) });
+          spawnQueue--; spawnT = Math.max(18, 42 - wave * 2);
+        }
+      }
+      for (let i = enemies.length - 1; i >= 0; i--) {
+        const en = enemies[i];
+        const next = PATH[en.idx + 1];
+        if (!next) { enemies.splice(i, 1); coreHp--; syncHud(); if (coreHp <= 0) { running = false; titleEl.textContent = 'Core Breached'; descEl.textContent = `Survived to Wave ${wave}`; document.getElementById('startBtn').textContent = 'Play Again'; overlay.classList.remove('hidden'); return; } continue; }
+        const tx = next[0] * CS + CS/2, ty = next[1] * CS + CS/2;
+        const dx = tx - en.x, dy = ty - en.y, d = Math.hypot(dx, dy);
+        if (d < en.spd) { en.x = tx; en.y = ty; en.idx++; }
+        else { en.x += (dx/d) * en.spd; en.y += (dy/d) * en.spd; }
+      }
+      for (const t of turrets) {
+        if (t.cd > 0) t.cd--;
+        if (t.cd === 0) {
+          const target = enemies.find((en) => Math.hypot(en.x - t.x, en.y - t.y) <= t.range);
+          if (target) {
+            target.hp -= t.dmg;
+            shots.push({ x1: t.x, y1: t.y, x2: target.x, y2: target.y, color: t.type === 'pulse' ? '#a855f7' : '#f43f5e', life: 8 });
+            t.cd = t.maxCd;
+            if (target.hp <= 0) {
+              enemies = enemies.filter((x) => x !== target);
+              gold += 14 + wave; syncHud();
+            }
+          }
+        }
+      }
+      if (spawnQueue === 0 && enemies.length === 0) { wave++; gold += 35; syncHud(); spawnQueue = 5 + wave * 3; spawnT = 50; }
+      for (let i = shots.length - 1; i >= 0; i--) { shots[i].life--; if (shots[i].life <= 0) shots.splice(i, 1); }
+      draw(); raf = requestAnimationFrame(loop);
+    }
+
+    function draw() {
+      ctx.fillStyle = '#130b22'; ctx.fillRect(0, 0, W, H);
+      ctx.strokeStyle = 'rgba(168,85,247,0.08)';
+      for (let x = 0; x < W; x += CS) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+      for (let y = 0; y < H; y += CS) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+      PATH.forEach(([x,y]) => { ctx.fillStyle = '#241740'; ctx.fillRect(x * CS, y * CS, CS, CS); });
+      ctx.fillStyle = '#f43f5e'; ctx.beginPath(); ctx.arc(16 * CS + 14, 5 * CS + CS/2, 16, 0, Math.PI * 2); ctx.fill();
+      turrets.forEach((t) => { ctx.fillStyle = t.type === 'pulse' ? '#a855f7' : '#f43f5e'; ctx.fillRect(t.x - 13, t.y - 13, 26, 26); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.strokeRect(t.x - 13, t.y - 13, 26, 26); });
+      enemies.forEach((en) => { ctx.fillStyle = '#fb7185'; ctx.beginPath(); ctx.arc(en.x, en.y, 11, 0, Math.PI * 2); ctx.fill(); ctx.fillStyle = '#0c0717'; ctx.fillRect(en.x - 12, en.y - 18, 24, 4); ctx.fillStyle = '#10b981'; ctx.fillRect(en.x - 12, en.y - 18, 24 * Math.max(0, en.hp / en.maxHp), 4); });
+      shots.forEach((s) => { ctx.strokeStyle = s.color; ctx.lineWidth = 3; ctx.globalAlpha = s.life / 8; ctx.beginPath(); ctx.moveTo(s.x1, s.y1); ctx.lineTo(s.x2, s.y2); ctx.stroke(); });
+      ctx.globalAlpha = 1;
+    }
+
+    tPulseBtn.onclick = () => selectType('pulse');
+    tLaserBtn.onclick = () => selectType('laser');
+    document.getElementById('sendWave').onclick = startWave;
+    document.getElementById('startBtn').onclick = start;
+    draw();
+  </script>
+</body>
+</html>

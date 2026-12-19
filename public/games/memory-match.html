@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Memory Match</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; width: 100%; overflow: hidden; background: #120c1f; color: #f5f3ff; font-family: system-ui, sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 14px; user-select: none; }
+    .hud { width: min(400px, 100%); display: flex; justify-content: space-between; align-items: center; font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .grid { width: min(400px, 100%, calc(100vh - 110px)); aspect-ratio: 1 / 1; display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+    .card { border: 2px solid #4c1d95; border-radius: 12px; background: #21153a; color: transparent; font-size: 28px; font-weight: 800; cursor: pointer; transition: transform 0.15s ease, background 0.15s ease, color 0.15s ease; }
+    .card.open, .card.matched { background: linear-gradient(135deg, #6d28d9, #be123c); color: #fff; border-color: #c084fc; }
+    .card.matched { opacity: 0.72; cursor: default; }
+    button.reset { border: 0; border-radius: 8px; background: #f43f5e; color: #fff; padding: 6px 14px; font-weight: 700; font-size: 12px; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <div class="hud">
+    <span>Moves: <strong id="moves">0</strong></span>
+    <span>Pairs: <strong id="pairs">0/8</strong></span>
+    <button id="resetBtn" class="reset" type="button">Shuffle</button>
+  </div>
+  <div id="grid" class="grid"></div>
+  <script>
+    const SYMBOLS = ['★','♦','▲','●','◆','✦','✚','⬟'];
+    const gridEl = document.getElementById('grid');
+    const movesEl = document.getElementById('moves');
+    const pairsEl = document.getElementById('pairs');
+    let deck = [], open = [], locked = false, moves = 0, matched = 0;
+    function setup() {
+      deck = [...SYMBOLS, ...SYMBOLS].sort(() => Math.random() - 0.5).map((s, i) => ({ id: i, sym: s, open: false, done: false }));
+      open = []; locked = false; moves = 0; matched = 0;
+      render();
+    }
+    function flip(i) {
+      if (locked || deck[i].open || deck[i].done) return;
+      deck[i].open = true; open.push(i); render();
+      if (open.length === 2) {
+        moves++; locked = true;
+        const [a, b] = open;
+        if (deck[a].sym === deck[b].sym) {
+          deck[a].done = deck[b].done = true; matched++; open = []; locked = false; render();
+        } else {
+          setTimeout(() => { deck[a].open = deck[b].open = false; open = []; locked = false; render(); }, 600);
+        }
+      }
+    }
+    function render() {
+      movesEl.textContent = String(moves);
+      pairsEl.textContent = `${matched}/8`;
+      gridEl.innerHTML = '';
+      deck.forEach((c, i) => {
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'card' + (c.open ? ' open' : '') + (c.done ? ' matched' : '');
+        b.textContent = c.sym;
+        b.setAttribute('aria-label', c.open || c.done ? c.sym : 'Hidden card');
+        b.onclick = () => flip(i);
+        gridEl.appendChild(b);
+      });
+    }
+    document.getElementById('resetBtn').onclick = setup;
+    setup();
+  </script>
+</body>
+</html>

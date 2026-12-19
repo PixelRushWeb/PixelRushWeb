@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mine Field</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      height: 100%;
+      width: 100%;
+      overflow: hidden;
+      background: #f2f1ed;
+      color: #1e293b;
+      font-family: system-ui, -apple-system, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      padding: 14px;
+      user-select: none;
+    }
+    .bar {
+      width: 100%;
+      max-width: 390px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 13px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      gap: 8px;
+    }
+    .bar-group { display: flex; gap: 10px; align-items: center; }
+    button {
+      border: 1px solid #cbd5e1;
+      border-radius: 7px;
+      background: #fff;
+      color: #0f172a;
+      font-weight: 600;
+      font-size: 12px;
+      padding: 6px 12px;
+      cursor: pointer;
+    }
+    button.active { background: #e84c2b; border-color: #e84c2b; color: #fff; }
+    .board {
+      display: grid;
+      grid-template-columns: repeat(9, 1fr);
+      gap: 4px;
+      width: min(390px, 100%, calc(100vh - 130px));
+      aspect-ratio: 1 / 1;
+      background: #cbd5e1;
+      padding: 6px;
+      border-radius: 10px;
+      box-shadow: 0 8px 20px rgba(15, 23, 42, 0.08);
+    }
+    .cell {
+      border: 0;
+      border-radius: 5px;
+      background: #94a3b8;
+      color: #0f172a;
+      font-weight: 800;
+      font-size: 16px;
+      padding: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      box-shadow: inset 0 -2px 0 rgba(15, 23, 42, 0.16);
+    }
+    .cell:hover:not(.open) { background: #8394ab; }
+    .cell.open {
+      background: #faf8f3;
+      box-shadow: none;
+      cursor: default;
+    }
+    .cell.flagged { background: #fde6dc; color: #c93722; }
+    .cell.mine { background: #dc2626; color: #fff; }
+    .status { font-size: 13px; color: #475569; min-height: 20px; font-weight: 600; }
+    .n1 { color: #2563eb; } .n2 { color: #0f766e; } .n3 { color: #dc2626; }
+    .n4 { color: #4338ca; } .n5 { color: #9a3412; } .n6 { color: #0e7490; }
+  </style>
+</head>
+<body>
+  <div class="bar">
+    <span>Mines: <strong id="minesLeft">10</strong></span>
+    <span>Time: <strong id="timer">0</strong>s</span>
+    <div class="bar-group">
+      <button id="modeBtn" type="button">Flag Mode: Off</button>
+      <button id="resetBtn" type="button">Reset</button>
+    </div>
+  </div>
+  <div id="board" class="board" aria-label="Mine Field game board"></div>
+  <div id="status" class="status">Left-click to dig · Right-click or Flag Mode to mark</div>
+
+  <script>
+    const SIZE = 9, MINES = 10;
+    const boardEl = document.getElementById('board');
+    const minesLeftEl = document.getElementById('minesLeft');
+    const timerEl = document.getElementById('timer');
+    const statusEl = document.getElementById('status');
+    const modeBtn = document.getElementById('modeBtn');
+    const resetBtn = document.getElementById('resetBtn');
+
+    let cells = [];
+    let firstClick = true;
+    let gameOver = false;
+    let flagMode = false;
+    let elapsed = 0;
+    let timerId = null;
+
+    function idx(r, c) { return r * SIZE + c; }
+    function neighbors(r, c) {
+      const out = [];
+      for (let dr = -1; dr <= 1; dr++) {
+        for (let dc = -1; dc <= 1; dc++) {
+          if (dr === 0 && dc === 0) continue;
+          const nr = r + dr, nc = c + dc;
+          if (nr >= 0 && nr < SIZE && nc >= 0 && nc < SIZE) out.push([nr, nc]);
+        }
+      }
+      return out;
+    }
+
+    function placeMines(safeR, safeC) {
+      let placed = 0;
+      while (placed < MINES) {
+        const r = Math.floor(Math.random() * SIZE);
+        const c = Math.floor(Math.random() * SIZE);
+        const cell = cells[idx(r, c)];
+        if (cell.mine || (Math.abs(r - safeR) <= 1 && Math.abs(c - safeC) <= 1)) continue;
+        cell.mine = true;
+        placed++;
+      }
+      for (let r = 0; r < SIZE; r++) {
+        for (let c = 0; c < SIZE; c++) {
+          cells[idx(r, c)].count = neighbors(r, c).filter(([nr, nc]) => cells[idx(nr, nc)].mine).length;
+        }
+      }
+    }
+
+    function startTimer() {
+      if (timerId) return;
+      timerId = setInterval(() => {
+        elapsed++;
+        timerEl.textContent = String(elapsed);
+      }, 1000);
+    }
+
+    function reveal(r, c) {
+      const cell = cells[idx(r, c)];
+      if (cell.open || cell.flagged || gameOver) return;
+      if (firstClick) {
+        firstClick = false;
+        placeMines(r, c);
+        startTimer();
+      }
+      cell.open = true;
+      if (cell.mine) {
+        gameOver = true;
+        clearInterval(timerId);
+        cells.forEach((x) => { if (x.mine) x.open = true; });
+        statusEl.textContent = 'Boom! Click Reset to try another board.';
+        render();
+        return;
+      }
+      if (cell.count === 0) {
+        neighbors(r, c).forEach(([nr, nc]) => reveal(nr, nc));
+      }
+      checkWin();
+      render();
+    }
+
+    function toggleFlag(r, c) {
+      const cell = cells[idx(r, c)];
+      if (cell.open || gameOver) return;
+      cell.flagged = !cell.flagged;
+      render();
+    }
+
+    function checkWin() {
+      const safeLeft = cells.filter((c) => !c.mine && !c.open).length;
+      if (safeLeft === 0) {
+        gameOver = true;
+        clearInterval(timerId);
+        statusEl.textContent = `Board cleared in ${elapsed}s!`;
+      }
+    }
+
+    function render() {
+      const flags = cells.filter((c) => c.flagged).length;
+      minesLeftEl.textContent = String(MINES - flags);
+      boardEl.innerHTML = '';
+      cells.forEach((cell, i) => {
+        const r = Math.floor(i / SIZE);
+        const c = i % SIZE;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'cell';
+        if (cell.open) {
+          btn.classList.add('open');
+          if (cell.mine) {
+            btn.classList.add('mine');
+            btn.textContent = '✕';
+          } else if (cell.count > 0) {
+            btn.textContent = String(cell.count);
+            btn.classList.add('n' + cell.count);
+          }
+        } else if (cell.flagged) {
+          btn.classList.add('flagged');
+          btn.textContent = '⚑';
+        }
+        btn.setAttribute('aria-label', `Row ${r + 1}, Column ${c + 1}`);
+        btn.addEventListener('click', () => (flagMode ? toggleFlag(r, c) : reveal(r, c)));
+        btn.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          toggleFlag(r, c);
+        });
+        boardEl.appendChild(btn);
+      });
+    }
+
+    function reset() {
+      clearInterval(timerId);
+      timerId = null;
+      elapsed = 0;
+      timerEl.textContent = '0';
+      firstClick = true;
+      gameOver = false;
+      cells = Array.from({ length: SIZE * SIZE }, () => ({ mine: false, open: false, flagged: false, count: 0 }));
+      statusEl.textContent = 'Left-click to dig · Right-click or Flag Mode to mark';
+      render();
+    }
+
+    modeBtn.addEventListener('click', () => {
+      flagMode = !flagMode;
+      modeBtn.classList.toggle('active', flagMode);
+      modeBtn.textContent = flagMode ? 'Flag Mode: On' : 'Flag Mode: Off';
+    });
+    resetBtn.addEventListener('click', reset);
+    reset();
+  </script>
+</body>
+</html>
