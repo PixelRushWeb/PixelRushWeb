@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { BarChart3, Heart, LifeBuoy, MessageSquare, Plus, Send, ShieldCheck, } from 'lucide-react';
 import { DEPARTMENTS, TICKET_CATEGORIES } from '../utils/pixelrushLogic';
+import { isStaticPagesHost } from '../utils/assetUrl';
+import { isStaticToken } from '../utils/staticAuth';
 export function CommunityView({ user, token, onOpenAuth }) {
     const [tab, setTab] = useState('forums');
     const [posts, setPosts] = useState([]);
@@ -31,13 +33,15 @@ export function CommunityView({ user, token, onOpenAuth }) {
         setTimeout(() => setStatusMsg(null), 4000);
     };
     const loadData = useCallback(async () => {
+        if (isStaticToken(token) || isStaticPagesHost())
+            return;
         try {
             const fRes = await fetch('/api/forums');
-            if (fRes.ok)
+            if (fRes.ok && (fRes.headers.get('content-type') || '').includes('application/json'))
                 setPosts((await fRes.json()).posts || []);
             if (token) {
                 const tRes = await fetch('/api/tickets/mine', { headers: { Authorization: `Bearer ${token}` } });
-                if (tRes.ok)
+                if (tRes.ok && (tRes.headers.get('content-type') || '').includes('application/json'))
                     setTickets((await tRes.json()).tickets || []);
             }
         }

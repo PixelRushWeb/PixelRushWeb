@@ -13,6 +13,7 @@ import {
   AlertTriangle,
   RefreshCcw,
 } from 'lucide-react';
+import { isStaticToken } from '../utils/staticAuth';
 
 export function OwnerPanelView({ user, token, onOpenAuth }) {
   const [tab, setTab] = useState('applications'); // 'applications' | 'stats' | 'features' | 'security'
@@ -40,18 +41,18 @@ export function OwnerPanelView({ user, token, onOpenAuth }) {
   };
 
   const fetchOverview = async () => {
-    if (!token) return;
+    if (!token || isStaticToken(token)) return;
     setLoading(true);
     try {
       const [appRes, extRes] = await Promise.all([
         fetch('/api/staff/applications', { headers: { Authorization: `Bearer ${token}` } }),
         fetch('/api/admin/extended-overview', { headers: { Authorization: `Bearer ${token}` } }),
       ]);
-      if (appRes.ok) {
+      if (appRes.ok && (appRes.headers.get('content-type') || '').includes('application/json')) {
         const d = await appRes.json();
         if (Array.isArray(d.applications)) setApplications(d.applications);
       }
-      if (extRes.ok) {
+      if (extRes.ok && (extRes.headers.get('content-type') || '').includes('application/json')) {
         const d = await extRes.json();
         setOverview(d);
       }
@@ -63,7 +64,7 @@ export function OwnerPanelView({ user, token, onOpenAuth }) {
   };
 
   useEffect(() => {
-    if (!token) return;
+    if (!token || isStaticToken(token)) return;
     fetchOverview();
   }, [token]);
 

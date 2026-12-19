@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Shield, Send, CheckCircle2, Clock, AlertCircle } from 'lucide-react';
+import { isStaticToken } from '../utils/staticAuth';
 
 export function ApplyStaffView({ user, token, onOpenAuth }) {
   const [why, setWhy] = useState('');
@@ -11,11 +12,11 @@ export function ApplyStaffView({ user, token, onOpenAuth }) {
   const [myApplications, setMyApplications] = useState([]);
 
   useEffect(() => {
-    if (!token) return;
+    if (!token || isStaticToken(token)) return;
     fetch('/api/staff/applications/my', {
       headers: { Authorization: `Bearer ${token}` },
     })
-      .then((res) => (res.ok ? res.json() : null))
+      .then((res) => (res.ok && (res.headers.get('content-type') || '').includes('application/json') ? res.json() : null))
       .then((data) => {
         if (data && Array.isArray(data.applications)) {
           setMyApplications(data.applications);
@@ -28,6 +29,10 @@ export function ApplyStaffView({ user, token, onOpenAuth }) {
     e.preventDefault();
     if (!token || !user) {
       onOpenAuth();
+      return;
+    }
+    if (isStaticToken(token)) {
+      setErrorMsg('Staff applications require a live PixelRush server connection.');
       return;
     }
     if (!why.trim() || !experience.trim() || !availability.trim()) {

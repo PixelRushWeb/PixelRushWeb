@@ -3,6 +3,12 @@ import { Search, X } from 'lucide-react';
 import { CATEGORY_FILTER_OPTIONS, filterGames, normalizeLoadedCatalog, pushRecentId, toggleFavoriteId, } from './utils/gamesCatalog';
 import { DEFAULT_THEME, applyThemeToRoot, isBanActive, isMaintenanceActive, isMuteActive, sanitizeTheme, } from './utils/pixelrushLogic';
 import { isStaticPagesHost, resolveAppUrl } from './utils/assetUrl';
+import {
+  clearStaticSession,
+  getStaticAuthStatus,
+  isStaticToken,
+  restoreStaticSession,
+} from './utils/staticAuth';
 import { Sidebar } from './components/Sidebar';
 import { HomeView } from './components/HomeView';
 import { ApplyStaffView } from './components/ApplyStaffView';
@@ -184,7 +190,7 @@ export default function App() {
   }, [sidebarCollapsed]);
 
   useEffect(() => {
-    if (!token) {
+    if (!token || !backendAvailable || isStaticToken(token)) {
       setNotifications([]);
       return;
     }
@@ -192,7 +198,10 @@ export default function App() {
     fetch('/api/notifications', {
       headers: { Authorization: `Bearer ${token}` },
     })
-      .then((res) => (res.ok ? res.json() : null))
+      .then((res) => {
+        const ct = res.headers.get('content-type') || '';
+        return res.ok && ct.includes('application/json') ? res.json() : null;
+      })
       .then((data) => {
         if (!cancelled && Array.isArray(data?.notifications)) {
           setNotifications(data.notifications);
@@ -202,7 +211,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [token]);
+  }, [token, backendAvailable]);
 
   useEffect(() => {
     let cancelled = false;
@@ -212,28 +221,30 @@ export default function App() {
       try {
         const [gamesRes, authRes, bcRes] = await Promise.all([
           fetch(resolveAppUrl('/games.json')),
-          fetch('/api/auth/status').catch(() => null),
-          fetch('/api/broadcast').catch(() => null),
+          isStaticPagesHost() ? Promise.resolve(null) : fetch('/api/auth/status').catch(() => null),
+          isStaticPagesHost() ? Promise.resolve(null) : fetch('/api/broadcast').catch(() => null),
         ]);
         if (!gamesRes.ok) throw new Error(`Could not load games.json (HTTP ${gamesRes.status}).`);
         const json = await gamesRes.json();
         if (!cancelled) setBaseGames(normalizeLoadedCatalog(json));
-        if (authRes && authRes.ok) {
-          const contentType = authRes.headers.get('content-type') || '';
-          if (contentType.includes('application/json')) {
-            const status = await authRes.json();
-            if (!cancelled) {
-              setBackendAvailable(true);
-              setAuthStatus(status);
-              if (status.maintenance) setMaintenance(status.maintenance);
-            }
-          } else if (!cancelled) {
-            setBackendAvailable(false);
+        if (authRes && authRes.ok && (authRes.headers.get('content-type') || '').includes('application/json')) {
+          const status = await authRes.json();
+          if (!cancelled) {
+            setBackendAvailable(true);
+            setAuthStatus(status);
+            if (status.maintenance) setMaintenance(status.maintenance);
           }
-        } else if (!cancelled && isStaticPagesHost()) {
+        } else if (!cancelled) {
           setBackendAvailable(false);
+          setAuthStatus(getStaticAuthStatus());
+          const saved = restoreStaticSession();
+          if (saved?.user && saved?.token) {
+            setToken(saved.token);
+            setUser(saved.user);
+            setTags(saved.tags || []);
+          }
         }
-        if (bcRes && bcRes.ok) {
+        if (bcRes && bcRes.ok && (bcRes.headers.get('content-type') || '').includes('application/json')) {
           const bcData = await bcRes.json().catch(() => null);
           if (!cancelled && bcData?.broadcast) setBroadcast(bcData.broadcast);
         }
@@ -420,7 +431,7 @@ export default function App() {
   const handleMarkNotificationRead = useCallback(
     (id) => {
       setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
-      if (!token) return;
+      if (!token || isStaticToken(token)) return;
       fetch(`/api/notifications/${encodeURIComponent(id)}/read`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}` },
@@ -431,7 +442,7 @@ export default function App() {
 
   const handleMarkAllNotificationsRead = useCallback(() => {
     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
-    if (!token) return;
+    if (!token || isStaticToken(token)) return;
     fetch('/api/notifications/read-all', {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}` },
@@ -440,7 +451,7 @@ export default function App() {
 
   const handleClearNotifications = useCallback(() => {
     setNotifications([]);
-    if (!token) return;
+    if (!token || isStaticToken(token)) return;
     fetch('/api/notifications', {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${token}` },
@@ -494,11 +505,15 @@ export default function App() {
   };
 
   const handleLogout = async () => {
-    if (token) {
+    if (token && !isStaticToken(token)) {
       fetch('/api/auth/logout', {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}` },
       }).catch(() => {});
+    }
+    clearStaticSession();
+    if (!backendAvailable) {
+      setAuthStatus(getStaticAuthStatus());
     }
     if (globalWsRef.current?.readyState === WebSocket.OPEN) {
       globalWsRef.current.send(JSON.stringify({ type: 'logout' }));
@@ -630,7 +645,7 @@ export default function App() {
           ) : activeSection === 'owner-panel' ? (
             <OwnerPanelView user={user} token={token} onOpenAuth={() => openAuth('login')} />
           ) : activeSection === 'account' ? (
-            <AuthView key={authInitialMode} authStatus={authStatus} initialMode={authInitialMode} onAuthenticated={handleAuthenticated} onBanned={(ban) => setBanNotice(ban)} />
+            <AuthView key={authInitialMode} authStatus={authStatus} backendAvailable={backendAvailable} initialMode={authInitialMode} onAuthenticated={handleAuthenticated} onBanned={(ban) => setBanNotice(ban)} />
           ) : activeSection === 'xp' ? (
             <XpHubView user={user} token={token} onUserUpdated={setUser} onOpenAuth={() => openAuth('login')} />
           ) : activeSection === 'community' ? (

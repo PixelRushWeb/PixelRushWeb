@@ -1,6 +1,18 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Award, Coins, Flame, Gift, ShoppingBag, Sparkles, Trophy, Users, } from 'lucide-react';
 import { BADGE_CATALOG, SHOP_CATALOG, computeLevelFromXp, } from '../utils/pixelrushLogic';
+import { isStaticPagesHost } from '../utils/assetUrl';
+import {
+    isStaticToken,
+    staticBuyShopItem,
+    staticClaimChallenge,
+    staticClaimDaily,
+    staticEquipItem,
+    staticGetChallenges,
+    staticGetLeaderboard,
+    staticGetTransactions,
+    staticRedeemPromo,
+} from '../utils/staticAuth';
 import { AvatarBadge } from './AvatarBadge';
 export function XpHubView({ user, token, onUserUpdated, onOpenAuth }) {
     const [tab, setTab] = useState('rewards');
@@ -12,35 +24,47 @@ export function XpHubView({ user, token, onUserUpdated, onOpenAuth }) {
     const [promoInput, setPromoInput] = useState('');
     const [feedback, setFeedback] = useState(null);
     const authHeaders = token ? { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' } : undefined;
+    const isStaticMode = isStaticToken(token) || (!token && isStaticPagesHost());
     const loadData = useCallback(async () => {
         try {
+            if (isStaticMode) {
+                setLeaderboard(staticGetLeaderboard());
+                if (user?.id) {
+                    setChallenges(staticGetChallenges(user.id));
+                    setTransactions(staticGetTransactions(user.id));
+                }
+                return;
+            }
             const [lbRes, trRes] = await Promise.all([
-                fetch('/api/leaderboard'),
-                fetch('/api/tournaments'),
+                fetch('/api/leaderboard').catch(() => null),
+                fetch('/api/tournaments').catch(() => null),
             ]);
-            if (lbRes.ok) {
+            if (lbRes && lbRes.ok && (lbRes.headers.get('content-type') || '').includes('application/json')) {
                 const d = await lbRes.json();
                 setLeaderboard(d.leaderboard || []);
             }
-            if (trRes.ok) {
+            else {
+                setLeaderboard(staticGetLeaderboard());
+            }
+            if (trRes && trRes.ok && (trRes.headers.get('content-type') || '').includes('application/json')) {
                 const d = await trRes.json();
                 setTournaments(d.tournaments || []);
             }
-            if (token) {
+            if (token && !isStaticToken(token)) {
                 const [chRes, txRes] = await Promise.all([
-                    fetch('/api/challenges', { headers: { Authorization: `Bearer ${token}` } }),
-                    fetch('/api/economy/transactions', { headers: { Authorization: `Bearer ${token}` } }),
+                    fetch('/api/challenges', { headers: { Authorization: `Bearer ${token}` } }).catch(() => null),
+                    fetch('/api/economy/transactions', { headers: { Authorization: `Bearer ${token}` } }).catch(() => null),
                 ]);
-                if (chRes.ok)
+                if (chRes && chRes.ok && (chRes.headers.get('content-type') || '').includes('application/json'))
                     setChallenges((await chRes.json()).challenges || []);
-                if (txRes.ok)
+                if (txRes && txRes.ok && (txRes.headers.get('content-type') || '').includes('application/json'))
                     setTransactions((await txRes.json()).transactions || []);
             }
         }
         catch {
             // non-fatal
         }
-    }, [token]);
+    }, [token, user?.id, isStaticMode]);
     useEffect(() => {
         loadData();
     }, [loadData]);
@@ -49,8 +73,20 @@ export function XpHubView({ user, token, onUserUpdated, onOpenAuth }) {
         setTimeout(() => setFeedback(null), 4000);
     };
     const handleClaimDaily = async () => {
-        if (!authHeaders) {
+        if (!authHeaders || !user) {
             onOpenAuth();
+            return;
+        }
+        if (isStaticToken(token)) {
+            const data = staticClaimDaily(user.id);
+            if (data.ok && data.user) {
+                onUserUpdated(data.user);
+                showMsg(`Day ${data.streak} claimed! +${data.coins} RushCoins & +${data.xp} XP`);
+                loadData();
+            }
+            else {
+                showMsg(data.error || 'Could not claim daily reward.', 'err');
+            }
             return;
         }
         const res = await fetch('/api/daily/claim', { method: 'POST', headers: authHeaders });
@@ -65,8 +101,20 @@ export function XpHubView({ user, token, onUserUpdated, onOpenAuth }) {
         }
     };
     const handleClaimChallenge = async (id) => {
-        if (!authHeaders) {
+        if (!authHeaders || !user) {
             onOpenAuth();
+            return;
+        }
+        if (isStaticToken(token)) {
+            const data = staticClaimChallenge(user.id, id);
+            if (data.ok && data.user) {
+                onUserUpdated(data.user);
+                showMsg(`Challenge reward claimed: +${data.def.coinReward} RC & +${data.def.xpReward} XP!`);
+                loadData();
+            }
+            else {
+                showMsg(data.error || 'Complete the challenge first.', 'err');
+            }
             return;
         }
         const res = await fetch(`/api/challenges/${id}/claim`, { method: 'POST', headers: authHeaders });
@@ -81,8 +129,20 @@ export function XpHubView({ user, token, onUserUpdated, onOpenAuth }) {
         }
     };
     const handleBuyItem = async (itemId) => {
-        if (!authHeaders) {
+        if (!authHeaders || !user) {
             onOpenAuth();
+            return;
+        }
+        if (isStaticToken(token)) {
+            const data = staticBuyShopItem(user.id, itemId);
+            if (data.ok && data.user) {
+                onUserUpdated(data.user);
+                showMsg(`Purchased ${data.item.name}! Equip it in your Inventory.`);
+                loadData();
+            }
+            else {
+                showMsg(data.error || 'Purchase failed.', 'err');
+            }
             return;
         }
         const res = await fetch('/api/shop/buy', {
@@ -101,8 +161,19 @@ export function XpHubView({ user, token, onUserUpdated, onOpenAuth }) {
         }
     };
     const handleEquip = async (slot, itemId) => {
-        if (!authHeaders) {
+        if (!authHeaders || !user) {
             onOpenAuth();
+            return;
+        }
+        if (isStaticToken(token)) {
+            const data = staticEquipItem(user.id, slot, itemId);
+            if (data.ok && data.user) {
+                onUserUpdated(data.user);
+                showMsg(itemId ? 'Item equipped on your profile!' : 'Item unequipped.');
+            }
+            else {
+                showMsg(data.error || 'Could not equip item.', 'err');
+            }
             return;
         }
         const res = await fetch('/api/inventory/equip', {
@@ -121,8 +192,21 @@ export function XpHubView({ user, token, onUserUpdated, onOpenAuth }) {
     };
     const handleRedeemPromo = async (e) => {
         e.preventDefault();
-        if (!authHeaders) {
+        if (!authHeaders || !user) {
             onOpenAuth();
+            return;
+        }
+        if (isStaticToken(token)) {
+            const data = staticRedeemPromo(user.id, promoInput);
+            if (data.ok && data.user) {
+                onUserUpdated(data.user);
+                setPromoInput('');
+                showMsg(`Redeemed ${data.code}! +${data.coins} RushCoins added.`);
+                loadData();
+            }
+            else {
+                showMsg(data.error || 'Invalid promo code.', 'err');
+            }
             return;
         }
         const res = await fetch('/api/promo/redeem', {
@@ -144,6 +228,10 @@ export function XpHubView({ user, token, onUserUpdated, onOpenAuth }) {
     const handleJoinTournament = async (id) => {
         if (!authHeaders) {
             onOpenAuth();
+            return;
+        }
+        if (isStaticToken(token)) {
+            showMsg('Tournaments require a live PixelRush server.', 'err');
             return;
         }
         const res = await fetch(`/api/tournaments/${id}/join`, { method: 'POST', headers: authHeaders });

@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Check, Copy, Flag, Heart, Maximize2, Minimize2, RotateCcw, Star, ThumbsUp, Trash2, } from 'lucide-react';
 import { GameCover } from './GameCover';
-import { resolveAppUrl } from '../utils/assetUrl.js';
+import { isStaticPagesHost, resolveAppUrl } from '../utils/assetUrl.js';
+import {
+    isStaticToken,
+    staticAwardGameXp,
+    staticGetReviews,
+    staticPostReview,
+} from '../utils/staticAuth.js';
 export function GamePlayer({ game, otherGames, isFavorite, user, token, onUserUpdated, onBack, onSelectGame, onToggleFavorite, onDeleteCustom, }) {
     const stageRef = useRef(null);
     const [reloadKey, setReloadKey] = useState(0);
@@ -16,9 +22,15 @@ export function GamePlayer({ game, otherGames, isFavorite, user, token, onUserUp
     const [reviewMsg, setReviewMsg] = useState('');
     useEffect(() => {
         setReloadKey(0);
+        if (isStaticToken(token) || isStaticPagesHost()) {
+            const d = staticGetReviews(game.id);
+            setReviews(d.reviews || []);
+            setAvgRating(d.averageRating || 0);
+            return;
+        }
         // Load reviews for this game
         fetch(`/api/games/${encodeURIComponent(game.id)}/reviews`)
-            .then((r) => (r.ok ? r.json() : null))
+            .then((r) => (r.ok && (r.headers.get('content-type') || '').includes('application/json') ? r.json() : null))
             .then((d) => {
             if (d) {
                 setReviews(d.reviews || []);
@@ -26,17 +38,29 @@ export function GamePlayer({ game, otherGames, isFavorite, user, token, onUserUp
             }
         })
             .catch(() => { });
-    }, [game.id]);
+    }, [game.id, token]);
     // Award XP & RushCoins once when a signed-in user launches a game
     useEffect(() => {
         if (!token)
             return;
+        if (isStaticToken(token) && user?.id) {
+            const d = staticAwardGameXp(user.id);
+            if (d?.user) {
+                onUserUpdated?.(d.user);
+                setXpBanner(d.leveledUp
+                    ? `LEVEL UP! Lv.${d.user.level} · +${d.awardedXp} XP & +${d.awardedCoins} RushCoins`
+                    : `+${d.awardedXp} XP · +${d.awardedCoins} RushCoins`);
+                const t = setTimeout(() => setXpBanner(null), 4000);
+                return () => clearTimeout(t);
+            }
+            return;
+        }
         let active = true;
         fetch('/api/xp/game-played', {
             method: 'POST',
             headers: { Authorization: `Bearer ${token}` },
         })
-            .then((r) => (r.ok ? r.json() : null))
+            .then((r) => (r.ok && (r.headers.get('content-type') || '').includes('application/json') ? r.json() : null))
             .then((d) => {
             if (!active || !d?.user)
                 return;
@@ -86,8 +110,22 @@ export function GamePlayer({ game, otherGames, isFavorite, user, token, onUserUp
     };
     const handleSubmitReview = async (e) => {
         e.preventDefault();
-        if (!token) {
+        if (!token || !user) {
             setReviewMsg('Sign in to post a review.');
+            return;
+        }
+        if (isStaticToken(token)) {
+            const d = staticPostReview(user, game.id, rating, reviewText);
+            if (d.ok && d.review) {
+                setReviews((prev) => [d.review, ...prev]);
+                setReviewText('');
+                setReviewMsg('Review posted! +15 XP earned.');
+                if (d.user)
+                    onUserUpdated?.(d.user);
+            }
+            else {
+                setReviewMsg(d.error || 'Could not post review.');
+            }
             return;
         }
         const res = await fetch(`/api/games/${encodeURIComponent(game.id)}/reviews`, {
@@ -106,7 +144,7 @@ export function GamePlayer({ game, otherGames, isFavorite, user, token, onUserUp
         }
     };
     const handleLikeReview = async (id) => {
-        if (!token)
+        if (!token || isStaticToken(token))
             return;
         const res = await fetch(`/api/reviews/${id}/like`, {
             method: 'POST',
@@ -118,7 +156,7 @@ export function GamePlayer({ game, otherGames, isFavorite, user, token, onUserUp
         }
     };
     const handleReportReview = async (id) => {
-        if (!token)
+        if (!token || isStaticToken(token))
             return;
         await fetch(`/api/reviews/${id}/report`, {
             method: 'POST',

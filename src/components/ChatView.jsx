@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Hash, Lock, MessageSquarePlus, Plus, Send, Users, X, } from 'lucide-react';
 import { PFP_COLORS, PFP_ICONS, formatRemainingDuration, isMuteActive } from '../utils/pixelrushLogic';
+import { isStaticToken } from '../utils/staticAuth';
 import { AvatarBadge } from './AvatarBadge';
 import { SocialBar } from './SocialBar';
 export function ChatView({ user, token, tags, onTagsUpdated, onUserUpdated, onOpenAuth, }) {
@@ -33,7 +34,7 @@ export function ChatView({ user, token, tags, onTagsUpdated, onUserUpdated, onOp
     const [showProfilePopover, setShowProfilePopover] = useState(false);
     // Connect WebSocket once authenticated
     useEffect(() => {
-        if (!token || !user)
+        if (!token || !user || isStaticToken(token))
             return;
         let disposed = false;
         let reconnectTimer = null;
@@ -155,7 +156,7 @@ export function ChatView({ user, token, tags, onTagsUpdated, onUserUpdated, onOp
     }, [token, user?.id]);
     // Load messages when selecting #general initially
     useEffect(() => {
-        if (!token || activeTarget.kind !== 'room')
+        if (!token || isStaticToken(token) || activeTarget.kind !== 'room')
             return;
         const roomId = activeTarget.id;
         let active = true;
@@ -363,6 +364,21 @@ export function ChatView({ user, token, tags, onTagsUpdated, onUserUpdated, onOp
           <button type="button" onClick={onOpenAuth} className="pr-glow-btn mt-6 rounded-lg px-6 py-2.5 text-sm font-semibold cursor-pointer">
             Sign in / Sign up
           </button>
+        </div>
+      </section>);
+    }
+    if (isStaticToken(token)) {
+        return (<section className="mx-auto max-w-2xl px-4 py-16 text-center">
+        <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-10 space-y-3">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--bg-elevated)] text-[var(--accent-primary)]">
+            <MessageSquarePlus className="h-7 w-7" aria-hidden="true"/>
+          </div>
+          <h1 className="font-display text-2xl font-extrabold text-[var(--text-primary)]">
+            Signed in as {user.username}
+          </h1>
+          <p className="text-sm text-[var(--text-secondary)]">
+            Real-time multi-user Chat &amp; DMs require a live Node.js WebSocket server, which isn&apos;t hosted on static GitHub Pages. Your account, XP, RushCoins, Profile, Soundboard, and Cinema watchlist all work directly in this browser!
+          </p>
         </div>
       </section>);
     }

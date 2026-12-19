@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Ban, Calendar, Clock, Crown, Lock, Megaphone, RotateCcw, Shield, Trash2, UserPlus, Volume2, VolumeX, Wrench, X, } from 'lucide-react';
 import { canAssignRole, formatRemainingDuration, isBanActive, isMuteActive, } from '../utils/pixelrushLogic';
+import { isStaticToken } from '../utils/staticAuth';
 import { AvatarBadge } from './AvatarBadge';
 import { StaffCommandCenter } from './StaffCommandCenter';
 import { MusicAdminManager } from './music/MusicAdminManager';
@@ -45,13 +46,15 @@ export function AdminPanelView({ user, token, onTagsUpdated, onBroadcastUpdated,
     const isStaff = user?.role === 'owner' || user?.role === 'admin' || user?.role === 'mod';
     const isAdminPlus = user?.role === 'owner' || user?.role === 'admin';
     const loadOverview = useCallback(async () => {
-        if (!token || !isStaff)
+        if (!token || !isStaff || isStaticToken(token))
             return;
         setError('');
         try {
             const res = await fetch('/api/admin/overview', {
                 headers: { Authorization: `Bearer ${token}` },
             });
+            if (!(res.headers.get('content-type') || '').includes('application/json'))
+                return;
             const data = await res.json();
             if (!res.ok) {
                 setError(data?.error || 'Could not load staff overview.');

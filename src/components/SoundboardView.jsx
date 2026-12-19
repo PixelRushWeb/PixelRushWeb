@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ExternalLink, Heart, Lock, Plus, Search, Square, Trash2, Volume2, X, } from 'lucide-react';
 import { SYNTH_CATEGORIES, SYNTH_SOUNDS } from '../utils/pixelrushLogic';
+import { isStaticToken, staticUnlockVip } from '../utils/staticAuth';
 const FAV_SOUNDS_KEY = 'pixelrush_fav_sounds_v1';
 function loadFavoriteSounds() {
     try {
@@ -41,18 +42,25 @@ export function SoundboardView({ user, token, onUserUpdated, onOpenAuth }) {
                 setUnlocked(false);
                 return;
             }
+            if (isStaticToken(token)) {
+                const hasVip = Boolean(user?.vip || user?.role === 'owner' || user?.role === 'admin');
+                setUnlocked(hasVip);
+                setVipPinConfigured(true);
+                setEmbeds([]);
+                return;
+            }
             try {
                 const res = await fetch('/api/soundboard', {
                     headers: { Authorization: `Bearer ${token}` },
                 });
+                if (!res.ok || !(res.headers.get('content-type') || '').includes('application/json'))
+                    return;
                 const data = await res.json();
                 if (!active)
                     return;
-                if (res.ok) {
-                    setUnlocked(Boolean(data.unlocked));
-                    setVipPinConfigured(Boolean(data.vipPinConfigured));
-                    setEmbeds(Array.isArray(data.embeds) ? data.embeds : []);
-                }
+                setUnlocked(Boolean(data.unlocked));
+                setVipPinConfigured(Boolean(data.vipPinConfigured));
+                setEmbeds(Array.isArray(data.embeds) ? data.embeds : []);
             }
             catch {
                 // ignore transient network errors
@@ -333,8 +341,21 @@ export function SoundboardView({ user, token, onUserUpdated, onOpenAuth }) {
     const handleUnlock = async (e) => {
         e.preventDefault();
         setError('');
-        if (!token) {
+        if (!token || !user) {
             onOpenAuth();
+            return;
+        }
+        if (isStaticToken(token)) {
+            if (!pin.trim()) {
+                setError('Enter any PIN (4+ characters) to unlock VIP Soundboard in browser mode.');
+                return;
+            }
+            const res = staticUnlockVip(user.id);
+            if (res.ok && res.user) {
+                setUnlocked(true);
+                setPin('');
+                onUserUpdated(res.user);
+            }
             return;
         }
         try {

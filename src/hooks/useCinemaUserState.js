@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchUserCinemaState, saveUserCinemaState } from '../services/cinemaApi.js';
+import { isStaticToken } from '../utils/staticAuth.js';
 
 const EMPTY_STATE = {
   watchlist: [],
@@ -12,9 +13,16 @@ const EMPTY_STATE = {
 
 const GUEST_STORAGE_KEY = 'pixelrush_cinema_guest_state_v2';
 
-function readGuestState() {
+function getLocalStorageKey(user, token) {
+  if (user?.id && isStaticToken(token)) {
+    return `pixelrush_cinema_user_state_v2_${user.id}`;
+  }
+  return GUEST_STORAGE_KEY;
+}
+
+function readLocalCinemaState(storageKey = GUEST_STORAGE_KEY) {
   try {
-    const raw = localStorage.getItem(GUEST_STORAGE_KEY);
+    const raw = localStorage.getItem(storageKey);
     if (!raw) return { ...EMPTY_STATE };
     const parsed = JSON.parse(raw);
     return {
@@ -30,9 +38,9 @@ function readGuestState() {
   }
 }
 
-function writeGuestState(nextState) {
+function writeLocalCinemaState(nextState, storageKey = GUEST_STORAGE_KEY) {
   try {
-    localStorage.setItem(GUEST_STORAGE_KEY, JSON.stringify(nextState));
+    localStorage.setItem(storageKey, JSON.stringify(nextState));
   } catch {
     // ignore storage quota errors
   }
@@ -62,7 +70,9 @@ function snapshotItem(movie) {
 }
 
 export function useCinemaUserState({ user, token }) {
-  const [userState, setUserState] = useState(() => (user ? { ...EMPTY_STATE } : readGuestState()));
+  const isLocalOnly = !user || !token || isStaticToken(token);
+  const localKey = getLocalStorageKey(user, token);
+  const [userState, setUserState] = useState(() => (isLocalOnly ? readLocalCinemaState(localKey) : { ...EMPTY_STATE }));
   const [syncing, setSyncing] = useState(false);
   const progressTimerRef = useRef(null);
   const latestStateRef = useRef(userState);
@@ -74,8 +84,8 @@ export function useCinemaUserState({ user, token }) {
   // Reload strictly separated account state whenever the signed-in user changes
   useEffect(() => {
     let cancelled = false;
-    if (!user || !token) {
-      setUserState(readGuestState());
+    if (isLocalOnly) {
+      setUserState(readLocalCinemaState(localKey));
       return;
     }
     setSyncing(true);
@@ -101,14 +111,14 @@ export function useCinemaUserState({ user, token }) {
     return () => {
       cancelled = true;
     };
-  }, [user?.id, token]);
+  }, [user?.id, token, isLocalOnly, localKey]);
 
   const persist = useCallback(
     (nextState, { debounce = false } = {}) => {
       latestStateRef.current = nextState;
       setUserState(nextState);
-      if (!user || !token) {
-        writeGuestState(nextState);
+      if (isLocalOnly) {
+        writeLocalCinemaState(nextState, localKey);
         return;
       }
       const send = () => {
@@ -121,7 +131,7 @@ export function useCinemaUserState({ user, token }) {
         send();
       }
     },
-    [user, token],
+    [token, isLocalOnly, localKey],
   );
 
   useEffect(() => {

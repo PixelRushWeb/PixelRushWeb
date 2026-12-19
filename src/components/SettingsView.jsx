@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Check, KeyRound, Mail, RotateCcw, Shield, Snowflake, Trash2 } from 'lucide-react';
 import { DEFAULT_THEME, PFP_COLORS, PFP_ICONS, THEME_PRESETS, } from '../utils/pixelrushLogic';
+import { isStaticToken, staticUpdateProfile } from '../utils/staticAuth';
 import { AvatarBadge } from './AvatarBadge';
 export function SettingsView({ theme, onChangeTheme, snowfallEnabled, onToggleSnowfall, user, tags, token, onUserUpdated, onOpenAuth, }) {
     const [savingProfile, setSavingProfile] = useState(false);
@@ -19,12 +20,12 @@ export function SettingsView({ theme, onChangeTheme, snowfallEnabled, onToggleSn
         setBioDraft(user?.bio || '');
     }, [user?.bio]);
     const loadSecurity = useCallback(async () => {
-        if (!token)
+        if (!token || isStaticToken(token))
             return;
         const res = await fetch('/api/security/overview', {
             headers: { Authorization: `Bearer ${token}` },
         }).catch(() => null);
-        if (res && res.ok) {
+        if (res && res.ok && (res.headers.get('content-type') || '').includes('application/json')) {
             const d = await res.json();
             setSecData(d);
             if (d.email)
@@ -43,6 +44,17 @@ export function SettingsView({ theme, onChangeTheme, snowfallEnabled, onToggleSn
         setSavingProfile(true);
         setProfileMessage('');
         try {
+            if (isStaticToken(token)) {
+                const res = staticUpdateProfile(user.id, patch);
+                if (res.ok && res.user) {
+                    onUserUpdated(res.user);
+                    setProfileMessage('Profile updated.');
+                }
+                else {
+                    setProfileMessage(res.error || 'Could not update profile.');
+                }
+                return;
+            }
             const res = await fetch('/api/profile', {
                 method: 'PATCH',
                 headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
@@ -64,8 +76,16 @@ export function SettingsView({ theme, onChangeTheme, snowfallEnabled, onToggleSn
         }
     };
     const handleSaveBio = async () => {
-        if (!token)
+        if (!token || !user)
             return;
+        if (isStaticToken(token)) {
+            const res = staticUpdateProfile(user.id, { bio: bioDraft });
+            if (res.ok && res.user) {
+                onUserUpdated(res.user);
+                setProfileMessage('Bio saved!');
+            }
+            return;
+        }
         const res = await fetch('/api/profile/bio', {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
