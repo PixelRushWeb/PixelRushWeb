@@ -14,6 +14,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Lock,
+  ShieldCheck,
 } from 'lucide-react';
 
 export function Sidebar({ activeSection, onSelectSection, isCollapsed, onToggleCollapse, user }) {
@@ -31,6 +32,7 @@ export function Sidebar({ activeSection, onSelectSection, isCollapsed, onToggleC
     { id: 'ai', label: 'AI Support', icon: Bot },
     { id: 'movies', label: 'Movies Hub', icon: Film },
     { id: 'apply-staff', label: 'Apply for Staff', icon: Shield },
+    ...(isStaffOrOwner ? [{ id: 'admin', label: 'Staff Panel', icon: ShieldCheck }] : []),
     ...(isOwnerOrAdmin ? [{ id: 'owner-panel', label: 'Owner Panel', icon: Lock }] : []),
     { id: 'settings', label: 'Settings', icon: Settings },
     ...(!user ? [{ id: 'account', label: 'Sign In', icon: User }] : []),
