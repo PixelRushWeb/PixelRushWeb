@@ -233,8 +233,36 @@ export async function searchCinema({
   sp.set('freeOnly', freeOnly ? '1' : '0');
   if (adsOnly) sp.set('adsOnly', '1');
   if (publicDomainOnly) sp.set('publicDomainOnly', '1');
-  const res = await fetch(`/api/cinema/search?${sp.toString()}`);
-  return parseJsonOrThrow(res, 'Search failed');
+  try {
+    const res = await fetch(`/api/cinema/search?${sp.toString()}`);
+    const ct = res.headers.get('content-type') || '';
+    if (res.ok && ct.includes('application/json')) {
+      return await res.json();
+    }
+    if (res.status !== 404 && ct.includes('application/json')) {
+      return parseJsonOrThrow(res, 'Search failed');
+    }
+  } catch {
+    // static host fallback below
+  }
+  const seed = await fetchStaticCinemaSeed();
+  const qLower = String(q || '').trim().toLowerCase();
+  const filtered = (Array.isArray(seed.movies) ? seed.movies : []).filter((m) => {
+    if (genre && genre !== 'All') {
+      const gLower = genre.toLowerCase();
+      const inGenre =
+        (Array.isArray(m.genres) && m.genres.some((g) => g.toLowerCase().includes(gLower))) ||
+        String(m.category || '').toLowerCase().includes(gLower);
+      if (!inGenre) return false;
+    }
+    if (mediaType && m.mediaType !== mediaType) return false;
+    if (!qLower) return true;
+    return [m.title, m.director, m.description, m.category, ...(m.genres || []), ...(m.cast || [])]
+      .join(' ')
+      .toLowerCase()
+      .includes(qLower);
+  });
+  return { results: filtered, people: [], totalPages: 1, staticMode: true };
 }
 
 export async function searchArchive(q, page = 1) {
