@@ -37,28 +37,23 @@ test('staticAuth: owner setup, login, signup, and session restore', async () => 
   const ss = createMemoryStorage();
 
   const initialStatus = getStaticAuthStatus(ls);
-  assert.equal(initialStatus.ownerSetupRequired, true);
+  assert.equal(initialStatus.ownerSetupRequired, false);
   assert.equal(initialStatus.ownerUsername, 'CJ');
 
-  // Trying to sign in as CJ before owner setup suggests owner-setup
-  const beforeClaim = await staticLogin('CJ', 'secret123', ls, ss);
-  assert.equal(beforeClaim.ok, false);
-  assert.equal(beforeClaim.suggestMode, 'owner-setup');
-
-  // Claim owner
-  const claimed = await staticClaimOwner('ownerpass123', ls, ss);
-  assert.equal(claimed.ok, true);
-  assert.equal(isStaticToken(claimed.token), true);
-  assert.equal(claimed.user.username, 'CJ');
-  assert.equal(claimed.user.role, 'owner');
-  assert.equal(claimed.user.vip, true);
+  // Login as CJ with password Chazjr2011@
+  const loggedIn = await staticLogin('CJ', 'Chazjr2011@', ls, ss);
+  assert.equal(loggedIn.ok, true);
+  assert.equal(isStaticToken(loggedIn.token), true);
+  assert.equal(loggedIn.user.username, 'CJ');
+  assert.equal(loggedIn.user.role, 'owner');
+  assert.equal(loggedIn.user.vip, true);
 
   assert.equal(getStaticAuthStatus(ls).ownerSetupRequired, false);
 
   // Restore session
   const restored = restoreStaticSession(ls, ss);
   assert.equal(restored.user.username, 'CJ');
-  assert.equal(restored.token, claimed.token);
+  assert.equal(restored.token, loggedIn.token);
 
   // Logout clears session
   clearStaticSession(ls, ss);
@@ -69,7 +64,7 @@ test('staticAuth: owner setup, login, signup, and session restore', async () => 
   assert.equal(badLogin.ok, false);
 
   // Correct password succeeds (case-insensitive username)
-  const goodLogin = await staticLogin('cj', 'ownerpass123', ls, ss);
+  const goodLogin = await staticLogin('cj', 'Chazjr2011@', ls, ss);
   assert.equal(goodLogin.ok, true);
   assert.equal(goodLogin.user.role, 'owner');
 
@@ -116,6 +111,6 @@ test('staticAuth: profile updates, XP, daily rewards, promo codes, and shop work
   assert.equal(equip.user.nameColor, 'name-crimson');
 
   const lb = staticGetLeaderboard(ls);
-  assert.equal(lb.length, 1);
-  assert.equal(lb[0].username, 'GamerFox');
+  assert.equal(lb.length, 2);
+  assert.ok(lb.some((u) => u.username === 'GamerFox'));
 });

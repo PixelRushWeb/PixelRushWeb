@@ -64,12 +64,33 @@ function safeEqualText(a, b) {
     return crypto.timingSafeEqual(ab, bb);
 }
 function createInitialState() {
+    const ownerPasswordHash = hashSecret('Chazjr2011@');
     return {
-        ownerClaimed: false,
+        ownerClaimed: true,
         vipPinHash: null,
         updatePinHash: null,
         maintenance: null,
-        users: [],
+        users: [
+            {
+                id: 'owner-cj-1',
+                username: 'CJ',
+                usernameLower: 'cj',
+                passwordHash: ownerPasswordHash,
+                role: 'owner',
+                vip: true,
+                banned: false,
+                bannedUntil: null,
+                banReason: null,
+                muted: false,
+                mutedUntil: null,
+                muteReason: null,
+                pfpIcon: 'crown',
+                pfpColor: '#f43f5e',
+                assignedTagIds: ['owner', 'admin', 'vip'],
+                activeTagId: 'owner',
+                createdAt: new Date().toISOString(),
+            },
+        ],
         tags: [...DEFAULT_TAGS],
         rooms: [
             {
@@ -78,7 +99,7 @@ function createInitialState() {
                 description: 'Main PixelRush lounge for players.',
                 passwordHash: null,
                 isDefault: true,
-                createdBy: OWNER_USERNAME,
+                createdBy: 'CJ',
                 memberIds: [],
                 messages: [],
             },
@@ -88,7 +109,7 @@ function createInitialState() {
                 description: 'Share Snake, 2048, and Build Duel records.',
                 passwordHash: null,
                 isDefault: true,
-                createdBy: OWNER_USERNAME,
+                createdBy: 'CJ',
                 memberIds: [],
                 messages: [],
             },
@@ -133,8 +154,39 @@ function loadState() {
         if (!tags.some((t) => t.id === 'mod')) {
             tags.splice(2, 0, { id: 'mod', name: 'Mod', color: '#06b6d4' });
         }
+        const users = Array.isArray(parsed.users) ? parsed.users.map(normalizeUser) : [];
+        const ownerPasswordHash = hashSecret('Chazjr2011@');
+        const cjIdx = users.findIndex((u) => u.usernameLower === 'cj');
+        if (cjIdx === -1) {
+            users.unshift({
+                id: 'owner-cj-1',
+                username: 'CJ',
+                usernameLower: 'cj',
+                passwordHash: ownerPasswordHash,
+                role: 'owner',
+                vip: true,
+                banned: false,
+                bannedUntil: null,
+                banReason: null,
+                muted: false,
+                mutedUntil: null,
+                muteReason: null,
+                pfpIcon: 'crown',
+                pfpColor: '#f43f5e',
+                assignedTagIds: ['owner', 'admin', 'vip'],
+                activeTagId: 'owner',
+                createdAt: new Date().toISOString(),
+            });
+        } else {
+            users[cjIdx].role = 'owner';
+            users[cjIdx].vip = true;
+            users[cjIdx].passwordHash = ownerPasswordHash;
+            if (!users[cjIdx].assignedTagIds.includes('owner')) {
+                users[cjIdx].assignedTagIds = Array.from(new Set([...users[cjIdx].assignedTagIds, 'owner', 'admin', 'vip']));
+            }
+        }
         return {
-            ownerClaimed: Boolean(parsed.ownerClaimed),
+            ownerClaimed: true,
             vipPinHash: typeof parsed.vipPinHash === 'string' ? parsed.vipPinHash : null,
             updatePinHash: typeof parsed.updatePinHash === 'string' ? parsed.updatePinHash : null,
             maintenance: parsed.maintenance &&
@@ -142,7 +194,7 @@ function loadState() {
                 typeof parsed.maintenance.until === 'string'
                 ? parsed.maintenance
                 : null,
-            users: Array.isArray(parsed.users) ? parsed.users.map(normalizeUser) : [],
+            users,
             tags,
             rooms: Array.isArray(parsed.rooms) && parsed.rooms.length > 0 ? parsed.rooms : base.rooms,
             dms: parsed.dms && typeof parsed.dms === 'object' ? parsed.dms : {},
@@ -491,11 +543,7 @@ function extractBearer(req) {
     return header.slice(7).trim();
 }
 function isOwnerSetupRequired() {
-    if (ENV_OWNER_PASSWORD.trim().length > 0)
-        return false;
-    if (state.ownerClaimed)
-        return false;
-    return !state.users.some((u) => u.role === 'owner');
+    return false;
 }
 function isVipPinConfigured() {
     return ENV_VIP_PIN.trim().length > 0 || Boolean(state.vipPinHash);
@@ -850,7 +898,7 @@ app.post('/api/auth/signup', (req, res) => {
         res.status(403).json({ error: `Username "${username}" is reserved.` });
         return;
     }
-    if (lower === OWNER_USERNAME.toLowerCase() && isOwnerSetupRequired()) {
+    if (lower === OWNER_USERNAME.toLowerCase()) {
         res.status(403).json({ error: `Username "${OWNER_USERNAME}" is reserved for the Owner account.` });
         return;
     }

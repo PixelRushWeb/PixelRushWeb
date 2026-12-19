@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Ban, Calendar, Clock, Crown, Lock, Megaphone, RotateCcw, Shield, Trash2, UserPlus, Volume2, VolumeX, Wrench, X, } from 'lucide-react';
 import { canAssignRole, formatRemainingDuration, isBanActive, isMuteActive, } from '../utils/pixelrushLogic';
-import { isStaticToken } from '../utils/staticAuth';
+import { isStaticToken, staticGetStaffOverview } from '../utils/staticAuth';
+import { isStaticPagesHost } from '../utils/assetUrl';
 import { AvatarBadge } from './AvatarBadge';
 import { StaffCommandCenter } from './StaffCommandCenter';
 import { MusicAdminManager } from './music/MusicAdminManager';
@@ -46,8 +47,18 @@ export function AdminPanelView({ user, token, onTagsUpdated, onBroadcastUpdated,
     const isStaff = user?.role === 'owner' || user?.role === 'admin' || user?.role === 'mod';
     const isAdminPlus = user?.role === 'owner' || user?.role === 'admin';
     const loadOverview = useCallback(async () => {
-        if (!token || !isStaff || isStaticToken(token))
+        if (!token || !isStaff)
             return;
+        if (isStaticToken(token) || isStaticPagesHost()) {
+            const data = staticGetStaffOverview();
+            setUsers(data.users || []);
+            setTags(data.tags || []);
+            setRooms(data.rooms || []);
+            setOnlineCount(Number(data.onlineCount || 0));
+            setTotalMessages(Number(data.totalMessages || 0));
+            setVipPinConfigured(true);
+            return;
+        }
         setError('');
         try {
             const res = await fetch('/api/admin/overview', {

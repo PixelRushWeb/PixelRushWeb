@@ -14,6 +14,7 @@ import {
   RefreshCcw,
 } from 'lucide-react';
 import { isStaticToken } from '../utils/staticAuth';
+import { isStaticPagesHost } from '../utils/assetUrl';
 
 export function OwnerPanelView({ user, token, onOpenAuth }) {
   const [tab, setTab] = useState('applications'); // 'applications' | 'stats' | 'features' | 'security'
@@ -41,7 +42,27 @@ export function OwnerPanelView({ user, token, onOpenAuth }) {
   };
 
   const fetchOverview = async () => {
-    if (!token || isStaticToken(token)) return;
+    if (!token) return;
+    if (isStaticToken(token) || isStaticPagesHost()) {
+      setLoading(false);
+      setOverview({
+        stats: {
+          uptimeSeconds: 86400,
+          totalUsers: 4,
+          totalGames: 46,
+          activeRooms: 4,
+          totalMessages: 12,
+          systemStatus: 'Operational (GitHub Pages Mode)',
+        },
+        diagnostics: {
+          environment: 'Static Hosting (GitHub Pages)',
+          storageDriver: 'localStorage & BroadcastChannel',
+          authProvider: 'PixelRush Static Engine',
+          christmasThemeActive: true,
+        },
+      });
+      return;
+    }
     setLoading(true);
     try {
       const [appRes, extRes] = await Promise.all([
@@ -64,7 +85,7 @@ export function OwnerPanelView({ user, token, onOpenAuth }) {
   };
 
   useEffect(() => {
-    if (!token || isStaticToken(token)) return;
+    if (!token) return;
     fetchOverview();
   }, [token]);
 
