@@ -27,6 +27,7 @@ import { SettingsView } from './components/SettingsView';
 import { XpHubView } from './components/XpHubView';
 import { CommunityView } from './components/CommunityView';
 import { SnowfallOverlay } from './components/SnowfallOverlay';
+import { ChristmasIntro } from './components/ChristmasIntro';
 import { BannedScreen, BroadcastBanner, MutedOverlay, UpdatingSoonScreen } from './components/ModerationOverlays';
 import { NotificationBell, NotificationToasts, resolveNotificationSection } from './components/NotificationsCenter';
 import { MusicPlayerProvider } from './hooks/useMusicPlayer';
@@ -139,6 +140,20 @@ export default function App() {
   const [recentIds, setRecentIds] = useState(() => readStoredIds(STORAGE_KEYS.recent));
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
+  const [showIntro, setShowIntro] = useState(() => {
+    try {
+      return sessionStorage.getItem('pixelrush_intro_seen_v1') !== '1';
+    } catch {
+      return true;
+    }
+  });
+
+  const handleIntroComplete = () => {
+    setShowIntro(false);
+    try {
+      sessionStorage.setItem('pixelrush_intro_seen_v1', '1');
+    } catch {}
+  };
 
   // Auth state held strictly in memory (never localStorage)
   const [token, setToken] = useState(null);
@@ -544,6 +559,7 @@ export default function App() {
   return (
     <MusicPlayerProvider onRecordPlayed={musicLibrary.recordPlayed}>
     <div className="min-h-screen flex overflow-x-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+      {showIntro && <ChristmasIntro onComplete={handleIntroComplete} />}
       <SnowfallOverlay enabled={snowfallEnabled} />
 
       {broadcast && broadcast.id !== dismissedBroadcastId && (
