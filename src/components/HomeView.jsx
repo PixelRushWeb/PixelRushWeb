@@ -5,13 +5,13 @@ const UPDATES = [
     version: 'v3.2.0 (Holiday Edition)',
     date: 'December 2026',
     tag: 'Major Update',
-    summary: 'Left collapsible sidebar navigation, dedicated Home updates tab, Owner Panel with Staff Application reviewer, and expanded Netflix/HBO/Tubi movie catalogs.',
+    summary: 'Left collapsible sidebar navigation, dedicated Home updates tab, Owner Panel with Staff Application reviewer, and the rebuilt PixelRush Cinema free movie library.',
     highlights: [
       'Collapsible Left Sidebar with instant toggle button to show or put away.',
       'New Home updates & announcements feed with changelogs and patch notes.',
       'Owner Panel & Dev Tools for managing server settings, backups, and security alerts.',
       'Staff Application system where players can apply for Moderator and owners can Accept/Deny with instant DM notifications and auto-promotion.',
-      'Expanded Movie streaming catalog featuring Netflix, HBO, and Tubi titles alongside beta.ajsmovies.net portal.',
+      'Rebuilt PixelRush Cinema with verified public-domain classics, Internet Archive & Wikimedia Commons integration, built-in HTML5 player, watchlists, and staff library tools.',
     ],
   },
   {
@@ -52,7 +52,7 @@ export function HomeView({ onSelectSection, user, onOpenAuth }) {
             Unblocked Arcade, Chat &amp; Media Hub
           </h1>
           <p className="text-sm sm:text-base text-[var(--text-secondary)] leading-relaxed">
-            Discover unblocked games, stream Netflix, HBO, &amp; Tubi movies, chat live with friends, collect RushCoins, and climb the global XP leaderboard.
+            Discover unblocked games, stream verified free films in PixelRush Cinema, chat live with friends, collect RushCoins, and climb the global XP leaderboard.
           </p>
           <div className="flex flex-wrap items-center gap-3 pt-2">
             <button
@@ -86,7 +86,7 @@ export function HomeView({ onSelectSection, user, onOpenAuth }) {
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {[
           { title: 'Arcade Games', desc: 'Play 30+ unblocked iframe & HTML5 games.', icon: Flame, section: 'all', color: 'text-rose-500' },
-          { title: 'Movies Hub', desc: 'Netflix, HBO, Tubi & AJS movies library.', icon: Tv, section: 'movies', color: 'text-amber-500' },
+          { title: 'PixelRush Cinema', desc: 'Free public-domain films, discovery & player.', icon: Tv, section: 'movies', color: 'text-amber-500' },
           { title: 'XP & RushCoins', desc: 'Level up and shop custom avatar frames.', icon: Trophy, section: 'xp', color: 'text-emerald-400' },
           { title: 'Apply for Staff', desc: 'Submit moderator applications for review.', icon: Shield, section: 'apply-staff', color: 'text-sky-400' },
         ].map((card) => {

@@ -17,9 +17,15 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 
-export function Sidebar({ activeSection, onSelectSection, isCollapsed, onToggleCollapse, user }) {
-  const isStaffOrOwner = user?.role === 'owner' || user?.role === 'admin' || user?.role === 'mod';
-  const isOwnerOrAdmin = user?.role === 'owner' || user?.role === 'admin';
+export function Sidebar({ activeSection, onSelectSection, isCollapsed, onToggleCollapse, user, tags = [] }) {
+  const userTagIds = Array.isArray(user?.assignedTagIds) ? user.assignedTagIds : [];
+  const hasStaffTag = userTagIds.some((id) => {
+    const lowerId = String(id || '').trim().toLowerCase();
+    const tagName = String(tags.find((t) => t.id === id)?.name || '').trim().toLowerCase();
+    return lowerId === 'mod' || lowerId === 'admin' || tagName === 'mod' || tagName === 'moderator' || tagName === 'admin';
+  });
+  const isStaffOrOwner = user?.role === 'owner' || user?.role === 'admin' || user?.role === 'mod' || hasStaffTag;
+  const isOwner = user?.role === 'owner';
 
   const navItems = [
     { id: 'home', label: 'Home & Updates', icon: Home },
@@ -33,7 +39,7 @@ export function Sidebar({ activeSection, onSelectSection, isCollapsed, onToggleC
     { id: 'movies', label: 'Movies Hub', icon: Film },
     { id: 'apply-staff', label: 'Apply for Staff', icon: Shield },
     ...(isStaffOrOwner ? [{ id: 'admin', label: 'Staff Panel', icon: ShieldCheck }] : []),
-    ...(isOwnerOrAdmin ? [{ id: 'owner-panel', label: 'Owner Panel', icon: Lock }] : []),
+    ...(isOwner ? [{ id: 'owner-panel', label: 'Owner Panel', icon: Lock }] : []),
     { id: 'settings', label: 'Settings', icon: Settings },
     ...(!user ? [{ id: 'account', label: 'Sign In', icon: User }] : []),
   ];
@@ -41,12 +47,12 @@ export function Sidebar({ activeSection, onSelectSection, isCollapsed, onToggleC
   return (
     <aside
       aria-label="Sidebar navigation"
-      className={`relative z-30 flex flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] transition-all duration-300 ${
-        isCollapsed ? 'w-20' : 'w-64'
+      className={`relative z-30 flex shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] transition-all duration-300 ${
+        isCollapsed ? 'w-14 sm:w-20' : 'w-64'
       }`}
     >
       {/* Top Toggle Button above it all */}
-      <div className="flex items-center justify-between p-4 border-b border-[var(--border-subtle)]">
+      <div className="flex items-center justify-between p-3 sm:p-4 border-b border-[var(--border-subtle)]">
         {!isCollapsed && (
           <span className="font-display text-lg font-extrabold pr-brand-gradient tracking-tight">
             PixelRush
@@ -64,7 +70,7 @@ export function Sidebar({ activeSection, onSelectSection, isCollapsed, onToggleC
       </div>
 
       {/* Navigation Links */}
-      <nav className="flex-1 overflow-y-auto p-3 space-y-1.5 scrollbar-none">
+      <nav className="flex-1 overflow-y-auto p-2 sm:p-3 space-y-1.5 scrollbar-none">
         {navItems.map((item) => {
           const Icon = item.icon;
           const isActive =
@@ -77,7 +83,9 @@ export function Sidebar({ activeSection, onSelectSection, isCollapsed, onToggleC
               type="button"
               onClick={() => onSelectSection(item.id)}
               aria-current={isActive ? 'page' : undefined}
-              className={`w-full flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-xs font-bold transition-all cursor-pointer ${
+              className={`w-full flex items-center ${
+                isCollapsed ? 'justify-center px-2' : 'gap-3 px-3.5'
+              } rounded-xl py-2.5 text-xs font-bold transition-all cursor-pointer ${
                 isActive
                   ? 'pr-glow-btn shadow-md'
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/60'

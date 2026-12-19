@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Check, Copy, Flag, Heart, Maximize2, Minimize2, RotateCcw, Star, ThumbsUp, Trash2, } from 'lucide-react';
 import { GameCover } from './GameCover';
+import { resolveAppUrl } from '../utils/assetUrl.js';
 export function GamePlayer({ game, otherGames, isFavorite, user, token, onUserUpdated, onBack, onSelectGame, onToggleFavorite, onDeleteCustom, }) {
     const stageRef = useRef(null);
     const [reloadKey, setReloadKey] = useState(0);
@@ -162,7 +163,7 @@ export function GamePlayer({ game, otherGames, isFavorite, user, token, onUserUp
       </div>
 
       <div ref={stageRef} className={`relative w-full overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl ${theater ? 'h-[min(78vh,760px)]' : 'h-[min(70vh,600px)] min-h-[420px]'}`}>
-        <iframe key={`${game.id}-${reloadKey}`} src={game.src} title={game.title} sandbox="allow-scripts allow-pointer-lock allow-forms" allow="fullscreen; autoplay" className="h-full w-full border-0 bg-white"/>
+        <iframe key={`${game.id}-${reloadKey}`} src={resolveAppUrl(game.src)} title={game.title} sandbox="allow-scripts allow-pointer-lock allow-forms" allow="fullscreen; autoplay" className="h-full w-full border-0 bg-white"/>
       </div>
 
       <div className="mt-6 grid grid-cols-1 gap-6 border-b border-[var(--border-subtle)] pb-8 md:grid-cols-3">

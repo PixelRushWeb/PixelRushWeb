@@ -614,6 +614,11 @@ export function ChatView({ user, token, tags, onTagsUpdated, onUserUpdated, onOp
                             : ''}
                     </div>);
                 }
+                if (activeTarget.kind === 'dm' && activeTarget.peerUsername?.toLowerCase() === 'pixelrush') {
+                    return (<div className="border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-5 py-3.5 text-center text-xs text-[var(--text-muted)]">
+                      Official messages from <span className="font-bold text-amber-400">PixelRush</span> — replies are disabled.
+                    </div>);
+                }
                 return (<form onSubmit={handleSend} className="border-t border-[var(--border-subtle)] p-4">
                     {chatError && (<p className="mb-2 text-xs text-rose-400" role="alert">
                         {chatError}

@@ -105,15 +105,17 @@ export function OwnerPanelView({ user, token, onOpenAuth }) {
     }
   };
 
-  if (!user || (user.role !== 'owner' && user.role !== 'admin')) {
+  if (!user || user.role !== 'owner') {
     return (
       <div className="mx-auto max-w-4xl px-4 py-16 text-center space-y-4">
         <Lock className="mx-auto h-12 w-12 text-amber-500" />
-        <h2 className="font-display text-2xl font-bold text-[var(--text-primary)]">Owner / Admin Access Required</h2>
-        <p className="text-sm text-[var(--text-secondary)]">Sign in to the Owner account to access the Owner Panel &amp; Dev tools.</p>
-        <button type="button" onClick={onOpenAuth} className="pr-glow-btn rounded-xl px-6 py-3 text-sm font-bold cursor-pointer">
-          Sign In
-        </button>
+        <h2 className="font-display text-2xl font-bold text-[var(--text-primary)]">Owner Access Required</h2>
+        <p className="text-sm text-[var(--text-secondary)]">Only the PixelRush Owner account can view the Owner Panel.</p>
+        {!user && (
+          <button type="button" onClick={onOpenAuth} className="pr-glow-btn rounded-xl px-6 py-3 text-sm font-bold cursor-pointer">
+            Sign In
+          </button>
+        )}
       </div>
     );
   }

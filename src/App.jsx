@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Search, X } from 'lucide-react';
 import { CATEGORY_FILTER_OPTIONS, filterGames, normalizeLoadedCatalog, pushRecentId, toggleFavoriteId, } from './utils/gamesCatalog';
 import { DEFAULT_THEME, applyThemeToRoot, isBanActive, isMaintenanceActive, isMuteActive, sanitizeTheme, } from './utils/pixelrushLogic';
+import { isStaticPagesHost, resolveAppUrl } from './utils/assetUrl';
 import { Sidebar } from './components/Sidebar';
 import { HomeView } from './components/HomeView';
 import { ApplyStaffView } from './components/ApplyStaffView';
@@ -21,6 +22,11 @@ import { XpHubView } from './components/XpHubView';
 import { CommunityView } from './components/CommunityView';
 import { SnowfallOverlay } from './components/SnowfallOverlay';
 import { BannedScreen, BroadcastBanner, MutedOverlay, UpdatingSoonScreen } from './components/ModerationOverlays';
+import { NotificationBell, NotificationToasts, resolveNotificationSection } from './components/NotificationsCenter';
+import { MusicPlayerProvider } from './hooks/useMusicPlayer';
+import { useMusicLibrary } from './hooks/useMusicLibrary';
+import { MiniPlayer } from './components/music/MiniPlayer';
+import { MusicPlayer } from './components/music/MusicPlayer';
 
 const STORAGE_KEYS = {
   favorites: 'pixelrush_favorites_v1',
@@ -51,13 +57,65 @@ function readStoredTheme() {
   }
 }
 
+const VALID_SECTIONS = new Set([
+  'home',
+  'all',
+  'favorites',
+  'recent',
+  'xp',
+  'community',
+  'chat',
+  'soundboard',
+  'music',
+  'ai',
+  'movies',
+  'apply-staff',
+  'admin',
+  'owner-panel',
+  'settings',
+  'account',
+]);
+
+function parseHashRoute() {
+  try {
+    const raw = (window.location.hash || '').replace(/^#\/?/, '').trim();
+    if (!raw) return { section: 'home', gameId: null };
+    const [seg0, seg1] = raw.split('/').map((s) => decodeURIComponent(s || '').trim());
+    if (seg0 === 'games') {
+      return { section: 'all', gameId: seg1 || null };
+    }
+    if (seg0 === 'staff') {
+      return { section: 'admin', gameId: null };
+    }
+    if (seg0 === 'owner') {
+      return { section: 'owner-panel', gameId: null };
+    }
+    if (VALID_SECTIONS.has(seg0)) {
+      return { section: seg0, gameId: null };
+    }
+    return { section: 'home', gameId: null };
+  } catch {
+    return { section: 'home', gameId: null };
+  }
+}
+
+function buildHashRoute(section, gameId) {
+  if (gameId) return `#/games/${encodeURIComponent(gameId)}`;
+  if (!section || section === 'home') return '#/home';
+  if (section === 'all') return '#/games';
+  return `#/${section}`;
+}
+
 export default function App() {
   const globalWsRef = useRef(null);
 
   const [theme, setTheme] = useState(() => readStoredTheme());
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     try {
-      return localStorage.getItem(STORAGE_KEYS.sidebar) === '1';
+      const saved = localStorage.getItem(STORAGE_KEYS.sidebar);
+      if (saved === '1') return true;
+      if (saved === '0') return false;
+      return typeof window !== 'undefined' && window.innerWidth < 768;
     } catch {
       return false;
     }
@@ -81,6 +139,8 @@ export default function App() {
   const [user, setUser] = useState(null);
   const [tags, setTags] = useState([]);
   const [notifications, setNotifications] = useState([]);
+  const [toasts, setToasts] = useState([]);
+  const toastTimersRef = useRef(new Map());
   const [authStatus, setAuthStatus] = useState(null);
   const [authInitialMode, setAuthInitialMode] = useState('login');
 
@@ -91,10 +151,12 @@ export default function App() {
   const [banNotice, setBanNotice] = useState(null);
   const [maintenance, setMaintenance] = useState(null);
 
-  const [activeSection, setActiveSection] = useState('home');
+  const [activeSection, setActiveSection] = useState(() => parseHashRoute().section);
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [searchQuery, setSearchQuery] = useState('');
-  const [activeGameId, setActiveGameId] = useState(null);
+  const [activeGameId, setActiveGameId] = useState(() => parseHashRoute().gameId);
+  const [backendAvailable, setBackendAvailable] = useState(() => !isStaticPagesHost());
+  const musicLibrary = useMusicLibrary(token);
 
   useEffect(() => {
     applyThemeToRoot(theme);
@@ -149,7 +211,7 @@ export default function App() {
       setLoadError(null);
       try {
         const [gamesRes, authRes, bcRes] = await Promise.all([
-          fetch('/games.json'),
+          fetch(resolveAppUrl('/games.json')),
           fetch('/api/auth/status').catch(() => null),
           fetch('/api/broadcast').catch(() => null),
         ]);
@@ -157,14 +219,22 @@ export default function App() {
         const json = await gamesRes.json();
         if (!cancelled) setBaseGames(normalizeLoadedCatalog(json));
         if (authRes && authRes.ok) {
-          const status = await authRes.json();
-          if (!cancelled) {
-            setAuthStatus(status);
-            if (status.maintenance) setMaintenance(status.maintenance);
+          const contentType = authRes.headers.get('content-type') || '';
+          if (contentType.includes('application/json')) {
+            const status = await authRes.json();
+            if (!cancelled) {
+              setBackendAvailable(true);
+              setAuthStatus(status);
+              if (status.maintenance) setMaintenance(status.maintenance);
+            }
+          } else if (!cancelled) {
+            setBackendAvailable(false);
           }
+        } else if (!cancelled && isStaticPagesHost()) {
+          setBackendAvailable(false);
         }
         if (bcRes && bcRes.ok) {
-          const bcData = await bcRes.json();
+          const bcData = await bcRes.json().catch(() => null);
           if (!cancelled && bcData?.broadcast) setBroadcast(bcData.broadcast);
         }
       } catch (err) {
@@ -181,7 +251,24 @@ export default function App() {
     };
   }, []);
 
+  // Keep hash URL synced for GitHub Pages navigation, refresh, and back/forward buttons
   useEffect(() => {
+    const onHashChange = () => {
+      const next = parseHashRoute();
+      if (next.section === 'owner-panel' && user?.role !== 'owner') {
+        setActiveSection('home');
+        setActiveGameId(null);
+        return;
+      }
+      setActiveSection(next.section);
+      setActiveGameId(next.gameId);
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, [user?.role]);
+
+  useEffect(() => {
+    if (!backendAvailable) return undefined;
     let disposed = false;
     let reconnectTimer = null;
     const connect = () => {
@@ -227,6 +314,9 @@ export default function App() {
           } else if (data.type === 'user:update' && data.user) {
             const nextUser = data.user;
             setUser(nextUser);
+            if (nextUser.role !== 'owner') {
+              setActiveSection((prev) => (prev === 'owner-panel' ? 'home' : prev));
+            }
             const bCheck = isBanActive(nextUser.banned, nextUser.bannedUntil);
             if (bCheck.active) {
               setBanNotice({
@@ -240,7 +330,16 @@ export default function App() {
           } else if (data.type === 'tags:update' && Array.isArray(data.tags)) {
             setTags(data.tags);
           } else if (data.type === 'notification:new' && data.notification) {
-            setNotifications((prev) => [data.notification, ...prev].slice(0, 50));
+            const note = data.notification;
+            setNotifications((prev) => [note, ...prev.filter((n) => n.id !== note.id)].slice(0, 50));
+            setToasts((prev) => [note, ...prev.filter((n) => n.id !== note.id)].slice(0, 3));
+            const existingTimer = toastTimersRef.current.get(note.id);
+            if (existingTimer) clearTimeout(existingTimer);
+            const timerId = window.setTimeout(() => {
+              setToasts((prev) => prev.filter((n) => n.id !== note.id));
+              toastTimersRef.current.delete(note.id);
+            }, 5500);
+            toastTimersRef.current.set(note.id, timerId);
           }
         } catch {
           // ignore
@@ -258,7 +357,7 @@ export default function App() {
       if (reconnectTimer) clearTimeout(reconnectTimer);
       globalWsRef.current?.close();
     };
-  }, [token]);
+  }, [token, backendAvailable]);
 
   useEffect(() => {
     try {
@@ -289,14 +388,77 @@ export default function App() {
   const handlePlayGame = (game) => {
     setActiveGameId(game.id);
     setRecentIds((prev) => pushRecentId(prev, game.id));
+    const targetHash = buildHashRoute('all', game.id);
+    if (window.location.hash !== targetHash) {
+      window.location.hash = targetHash;
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleSelectSection = (section) => {
+    if (section === 'owner-panel' && user?.role !== 'owner') {
+      return;
+    }
     setActiveSection(section);
     setActiveGameId(null);
+    const targetHash = buildHashRoute(section, null);
+    if (window.location.hash !== targetHash) {
+      window.location.hash = targetHash;
+    }
     window.scrollTo({ top: 0 });
   };
+
+  const dismissToast = useCallback((id) => {
+    const t = toastTimersRef.current.get(id);
+    if (t) {
+      clearTimeout(t);
+      toastTimersRef.current.delete(id);
+    }
+    setToasts((prev) => prev.filter((n) => n.id !== id));
+  }, []);
+
+  const handleMarkNotificationRead = useCallback(
+    (id) => {
+      setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
+      if (!token) return;
+      fetch(`/api/notifications/${encodeURIComponent(id)}/read`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      }).catch(() => {});
+    },
+    [token],
+  );
+
+  const handleMarkAllNotificationsRead = useCallback(() => {
+    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+    if (!token) return;
+    fetch('/api/notifications/read-all', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+    }).catch(() => {});
+  }, [token]);
+
+  const handleClearNotifications = useCallback(() => {
+    setNotifications([]);
+    if (!token) return;
+    fetch('/api/notifications', {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+    }).catch(() => {});
+  }, [token]);
+
+  const handleOpenNotification = useCallback(
+    (note) => {
+      if (!note) return;
+      if (!note.read) handleMarkNotificationRead(note.id);
+      dismissToast(note.id);
+      const target = resolveNotificationSection(note);
+      setActiveSection(target);
+      setActiveGameId(null);
+      window.scrollTo({ top: 0 });
+    },
+    [dismissToast, handleMarkNotificationRead],
+  );
 
   const handleToggleFavorite = (id) => {
     setFavoriteIds((prev) => toggleFavoriteId(prev, id));
@@ -344,6 +506,9 @@ export default function App() {
     setToken(null);
     setUser(null);
     setNotifications([]);
+    setToasts([]);
+    toastTimersRef.current.forEach((t) => clearTimeout(t));
+    toastTimersRef.current.clear();
     setMutePopup(null);
     setBanNotice(null);
     if (activeSection === 'owner-panel' || activeSection === 'admin') setActiveSection('home');
@@ -362,7 +527,8 @@ export default function App() {
     activeSection === 'all' && !activeGame && selectedCategory === 'All' && !searchQuery.trim() && featuredGame !== null;
 
   return (
-    <div className="min-h-screen flex bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+    <MusicPlayerProvider onRecordPlayed={musicLibrary.recordPlayed}>
+    <div className="min-h-screen flex overflow-x-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       <SnowfallOverlay enabled={snowfallEnabled} />
 
       {broadcast && broadcast.id !== dismissedBroadcastId && (
@@ -378,12 +544,13 @@ export default function App() {
         isCollapsed={sidebarCollapsed}
         onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
         user={user}
+        tags={tags}
       />
 
       {/* Main Content Area */}
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 overflow-x-hidden">
         {/* Top Header Bar */}
-        <header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 px-6 backdrop-blur-sm">
+        <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 px-4 sm:px-6 backdrop-blur-sm">
           <div className="flex items-center gap-3">
             <span className="font-display text-lg font-bold text-[var(--text-primary)] capitalize">
               {activeSection === 'all' ? 'Games Arcade' : activeSection.replace('-', ' ')}
@@ -401,6 +568,14 @@ export default function App() {
                 >
                   🪙 {user.rushCoins ?? 0} RC
                 </button>
+
+                <NotificationBell
+                  notifications={notifications}
+                  onMarkRead={handleMarkNotificationRead}
+                  onMarkAllRead={handleMarkAllNotificationsRead}
+                  onClearAll={handleClearNotifications}
+                  onOpenNotification={handleOpenNotification}
+                />
 
                 <button
                   type="button"
@@ -465,11 +640,11 @@ export default function App() {
           ) : activeSection === 'soundboard' ? (
             <SoundboardView user={user} token={token} onUserUpdated={setUser} onOpenAuth={() => openAuth('login')} />
           ) : activeSection === 'music' ? (
-            <MusicView />
+            <MusicView library={musicLibrary} />
           ) : activeSection === 'ai' ? (
             <AiSupportView />
           ) : activeSection === 'movies' ? (
-            <MoviesView />
+            <MoviesView user={user} token={token} onOpenAuth={() => openAuth('login')} />
           ) : activeSection === 'admin' ? (
             <AdminPanelView user={user} token={token} onTagsUpdated={setTags} onBroadcastUpdated={setBroadcast} onMaintenanceUpdated={setMaintenance} onOpenAuth={() => openAuth('login')} />
           ) : activeSection === 'settings' ? (
@@ -489,7 +664,7 @@ export default function App() {
                       Play games, earn RushCoins, celebrate together.
                     </h1>
                     <p className="text-base leading-relaxed text-[var(--text-secondary)]">
-                      {baseGames.length} built-in arcade games with XP &amp; levels, RushCoins shop, tournaments, forums, live chat, Holiday Music, and Netflix/HBO movies.
+                      {baseGames.length} built-in arcade games with XP &amp; levels, RushCoins shop, tournaments, forums, live chat, Holiday Music, and PixelRush Cinema.
                     </p>
                     <div className="pt-2 flex flex-wrap items-center gap-4">
                       <button type="button" onClick={() => handlePlayGame(featuredGame)} className="pr-glow-btn rounded-lg px-5 py-2.5 text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer">
@@ -635,7 +810,7 @@ export default function App() {
 
         <footer className="relative z-10 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]">
           <div className="mx-auto flex max-w-6xl flex-col gap-2 px-4 py-6 text-sm text-[var(--text-muted)] sm:flex-row sm:items-center sm:justify-between sm:px-6">
-            <p>PixelRush · Holiday Edition — Built-in games, Netflix/HBO movies, XP &amp; RushCoins, chat, and staff applications.</p>
+            <p>PixelRush · Holiday Edition — Built-in games, PixelRush Cinema, XP &amp; RushCoins, chat, and staff applications.</p>
             <div className="flex flex-wrap items-center gap-5">
               <button type="button" onClick={() => handleSelectSection('home')} className="hover:text-[var(--text-primary)] cursor-pointer">
                 Home
@@ -650,6 +825,23 @@ export default function App() {
           </div>
         </footer>
       </div>
+
+      <NotificationToasts
+        toasts={toasts}
+        onDismiss={dismissToast}
+        onOpen={handleOpenNotification}
+      />
+
+      <MiniPlayer
+        likedTrackIds={musicLibrary.likedTrackIds}
+        onToggleLike={musicLibrary.toggleLikeTrack}
+        onOpenMusicSection={() => handleSelectSection('music')}
+      />
+      <MusicPlayer
+        likedTrackIds={musicLibrary.likedTrackIds}
+        onToggleLike={musicLibrary.toggleLikeTrack}
+      />
     </div>
+    </MusicPlayerProvider>
   );
 }

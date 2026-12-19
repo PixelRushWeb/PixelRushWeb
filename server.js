@@ -9,6 +9,8 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { GoogleGenAI } from '@google/genai';
 import { ONE_HOUR_MS, TWELVE_HOURS_MS, canAssignRole, isBanActive, isMaintenanceActive, isMuteActive, makeDmThreadKey, validatePassword, validateSoundboardMaxUrl, validateUsername, } from './src/utils/pixelrushLogic.js';
 import { createExtendedStore } from './server/extendedRoutes.js';
+import { createCinemaStore } from './server/cinemaRoutes.js';
+import { createMusicStore } from './server/musicRoutes.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT || 3000);
@@ -253,6 +255,46 @@ function ensureDefaultTag(user, tagId) {
         user.assignedTagIds.push(tagId);
     }
 }
+function getImpliedStaffRoleFromTags(tagIds, tags) {
+    if (!Array.isArray(tagIds) || tagIds.length === 0)
+        return null;
+    const tagById = new Map((Array.isArray(tags) ? tags : []).map((t) => [t.id, t]));
+    let hasMod = false;
+    for (const id of tagIds) {
+        const lowerId = String(id || '').trim().toLowerCase();
+        const tagName = String(tagById.get(id)?.name || '').trim().toLowerCase();
+        if (lowerId === 'admin' || tagName === 'admin') {
+            return 'admin';
+        }
+        if (lowerId === 'mod' || tagName === 'mod' || tagName === 'moderator') {
+            hasMod = true;
+        }
+    }
+    return hasMod ? 'mod' : null;
+}
+function syncUserRoleFromTags(user, tags = state.tags) {
+    if (!user || user.role === 'owner')
+        return false;
+    const implied = getImpliedStaffRoleFromTags(user.assignedTagIds, tags);
+    if (implied === 'admin' && user.role !== 'admin') {
+        user.role = 'admin';
+        return true;
+    }
+    if (implied === 'mod' && user.role === 'member') {
+        user.role = 'mod';
+        return true;
+    }
+    return false;
+}
+let roleSyncChanged = false;
+for (const u of state.users) {
+    if (syncUserRoleFromTags(u, state.tags)) {
+        roleSyncChanged = true;
+    }
+}
+if (roleSyncChanged) {
+    saveState();
+}
 let extStore = null;
 function toPublicUser(user) {
     syncUserExpiry(user);
@@ -282,7 +324,37 @@ function getActiveTag(user) {
         return null;
     return state.tags.find((t) => t.id === user.activeTagId) ?? null;
 }
+const OFFICIAL_DM_USER = {
+    id: 'pixelrush-official',
+    username: 'PixelRush',
+    usernameLower: 'pixelrush',
+    role: 'owner',
+    vip: true,
+    pfpIcon: 'shield',
+    pfpColor: '#f59e0b',
+    activeTag: { id: 'official', name: 'Official', color: '#f59e0b' },
+};
+function isOfficialDmId(idOrName) {
+    const val = String(idOrName || '').toLowerCase();
+    return val === 'pixelrush-official' || val === 'pixelrush' || val === 'system';
+}
 function toChatMessage(msg) {
+    if (isOfficialDmId(msg.authorId)) {
+        return {
+            id: msg.id,
+            content: msg.content,
+            createdAt: msg.createdAt,
+            author: {
+                id: OFFICIAL_DM_USER.id,
+                username: OFFICIAL_DM_USER.username,
+                role: OFFICIAL_DM_USER.role,
+                vip: OFFICIAL_DM_USER.vip,
+                pfpIcon: OFFICIAL_DM_USER.pfpIcon,
+                pfpColor: OFFICIAL_DM_USER.pfpColor,
+                activeTag: OFFICIAL_DM_USER.activeTag,
+            },
+        };
+    }
     const author = state.users.find((u) => u.id === msg.authorId);
     return {
         id: msg.id,
@@ -333,6 +405,24 @@ function getDmThreadsForUser(user) {
         if (parts[0] !== lower && parts[1] !== lower)
             continue;
         const peerLower = parts[0] === lower ? parts[1] : parts[0];
+        if (isOfficialDmId(peerLower)) {
+            const last = msgs.length > 0 ? toChatMessage(msgs[msgs.length - 1]) : undefined;
+            threads.push({
+                peerUsername: OFFICIAL_DM_USER.username,
+                threadKey: key,
+                peerUser: {
+                    id: OFFICIAL_DM_USER.id,
+                    username: OFFICIAL_DM_USER.username,
+                    pfpIcon: OFFICIAL_DM_USER.pfpIcon,
+                    pfpColor: OFFICIAL_DM_USER.pfpColor,
+                    role: OFFICIAL_DM_USER.role,
+                    vip: OFFICIAL_DM_USER.vip,
+                    activeTag: OFFICIAL_DM_USER.activeTag,
+                },
+                lastMessage: last,
+            });
+            continue;
+        }
         const peer = state.users.find((u) => u.usernameLower === peerLower);
         if (!peer)
             continue;
@@ -756,6 +846,10 @@ app.post('/api/auth/signup', (req, res) => {
         return;
     }
     const lower = username.toLowerCase();
+    if (lower === 'pixelrush' || lower === 'system') {
+        res.status(403).json({ error: `Username "${username}" is reserved.` });
+        return;
+    }
     if (lower === OWNER_USERNAME.toLowerCase() && isOwnerSetupRequired()) {
         res.status(403).json({ error: `Username "${OWNER_USERNAME}" is reserved for the Owner account.` });
         return;
@@ -951,6 +1045,28 @@ app.post('/api/chat/rooms/:roomId/join', requireAuth, (req, res) => {
 app.get('/api/chat/dm/:username', requireAuth, (req, res) => {
     const user = req.user;
     const peerUsername = req.params.username.trim();
+    if (isOfficialDmId(peerUsername)) {
+        const threadKey = makeDmThreadKey(user.username, OFFICIAL_DM_USER.username);
+        const legacyKey = makeDmThreadKey(user.username, 'System');
+        const combined = [...(state.dms[legacyKey] ?? []), ...(state.dms[threadKey] ?? [])]
+            .sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''))
+            .slice(-100)
+            .map(toChatMessage);
+        res.json({
+            threadKey,
+            peerUser: {
+                id: OFFICIAL_DM_USER.id,
+                username: OFFICIAL_DM_USER.username,
+                pfpIcon: OFFICIAL_DM_USER.pfpIcon,
+                pfpColor: OFFICIAL_DM_USER.pfpColor,
+                role: OFFICIAL_DM_USER.role,
+                vip: OFFICIAL_DM_USER.vip,
+                activeTag: OFFICIAL_DM_USER.activeTag,
+            },
+            messages: combined,
+        });
+        return;
+    }
     const peer = state.users.find((u) => u.usernameLower === peerUsername.toLowerCase());
     if (!peer) {
         res.status(404).json({ error: `No user found with username "${peerUsername}".` });
@@ -1102,6 +1218,12 @@ app.post('/api/admin/broadcast', requireAuth, requireAdminOrOwner, (req, res) =>
     recordModLog(actor.username, 'broadcast', 'Site-wide', `[${severity}] ${message}`);
     saveState();
     broadcastAll({ type: 'site:broadcast', broadcast });
+    if (extStore?.pushNotification) {
+        const title = severity === 'urgent' ? 'Urgent Announcement' : severity === 'warning' ? 'Important Update' : 'New Announcement';
+        for (const u of state.users) {
+            extStore.pushNotification(u.id, 'announcement', title, `${actor.username}: ${message}`);
+        }
+    }
     res.status(201).json({ broadcast, modLogs: state.modLogs.slice(0, 40) });
 });
 app.delete('/api/admin/broadcast', requireAuth, requireAdminOrOwner, (req, res) => {
@@ -1233,6 +1355,7 @@ app.patch('/api/admin/users/:userId', requireAuth, requireStaff, (req, res) => {
         target.vip = vip;
         if (vip) {
             ensureDefaultTag(target, 'vip');
+            extStore?.pushNotification(target.id, 'announcement', 'VIP Access Granted!', 'You now have VIP access and the VIP tag.');
         }
         else {
             target.assignedTagIds = target.assignedTagIds.filter((id) => id !== 'vip');
@@ -1247,6 +1370,7 @@ app.patch('/api/admin/users/:userId', requireAuth, requireStaff, (req, res) => {
             res.status(403).json({ error: 'You do not have permission to assign that role.' });
             return;
         }
+        const prevRole = target.role;
         target.role = role;
         if (role === 'admin') {
             ensureDefaultTag(target, 'admin');
@@ -1260,6 +1384,17 @@ app.patch('/api/admin/users/:userId', requireAuth, requireStaff, (req, res) => {
         }
         if (target.activeTagId && !target.assignedTagIds.includes(target.activeTagId)) {
             target.activeTagId = target.assignedTagIds[0] ?? null;
+        }
+        if (prevRole !== role) {
+            const label = role === 'admin' ? 'Admin' : role === 'mod' ? 'Moderator' : 'Member';
+            extStore?.pushNotification(
+                target.id,
+                'announcement',
+                role === 'member' ? 'Role Updated' : `Promoted to ${label}!`,
+                role === 'member'
+                    ? `${actor.username} updated your role to Member.`
+                    : `${actor.username} promoted you to ${label}. You now have access to the Staff Panel!`,
+            );
         }
         recordModLog(actor.username, 'role_changed', target.username, `Set role to ${role}`);
     }
@@ -1334,9 +1469,29 @@ app.patch('/api/admin/users/:userId', requireAuth, requireStaff, (req, res) => {
             filtered.unshift('owner');
         if (target.vip && !filtered.includes('vip'))
             filtered.push('vip');
-        target.assignedTagIds = Array.from(new Set(filtered));
+        const nextTagIds = Array.from(new Set(filtered));
+        const impliedRole = getImpliedStaffRoleFromTags(nextTagIds, state.tags);
+        if (target.role !== 'owner' && impliedRole === 'admin' && target.role !== 'admin' && actor.role !== 'owner') {
+            res.status(403).json({ error: 'Only the Owner can assign the Admin tag or role.' });
+            return;
+        }
+        target.assignedTagIds = nextTagIds;
         if (target.activeTagId && !target.assignedTagIds.includes(target.activeTagId)) {
             target.activeTagId = target.assignedTagIds[0] ?? null;
+        }
+        const prevRole = target.role;
+        if (syncUserRoleFromTags(target, state.tags)) {
+            const label = target.role === 'admin' ? 'Admin' : 'Moderator';
+            recordModLog(actor.username, 'role_changed', target.username, `Moved to staff (${label}) via tag`);
+            extStore?.pushNotification(
+                target.id,
+                'announcement',
+                `Moved to Staff (${label})`,
+                `${actor.username} assigned the ${label} tag. You now have access to the Staff Panel!`,
+            );
+        }
+        else if (prevRole !== target.role) {
+            recordModLog(actor.username, 'role_changed', target.username, `Role updated to ${target.role}`);
         }
     }
     saveState();
@@ -1406,21 +1561,42 @@ extStore = createExtendedStore({
     broadcastToUser,
     broadcastAll,
     saveState,
-    sendDm: (senderUsername, targetUsername, content) => {
-        const key = makeDmThreadKey(senderUsername, targetUsername);
+    sendDm: (senderUsername, targetUsername, content, options = {}) => {
+        const isOfficial = isOfficialDmId(senderUsername);
+        const canonicalSender = isOfficial ? OFFICIAL_DM_USER.username : senderUsername;
+        const key = makeDmThreadKey(canonicalSender, targetUsername);
         if (!state.dms[key]) state.dms[key] = [];
-        const sender = state.users.find((u) => u.usernameLower === senderUsername.toLowerCase());
+        const sender = isOfficial
+            ? null
+            : state.users.find((u) => u.usernameLower === senderUsername.toLowerCase());
         const msg = {
             id: crypto.randomUUID(),
-            authorId: sender ? sender.id : 'system',
+            authorId: isOfficial ? OFFICIAL_DM_USER.id : (sender ? sender.id : OFFICIAL_DM_USER.id),
             content,
             createdAt: new Date().toISOString(),
         };
         state.dms[key].push(msg);
+        if (state.dms[key].length > 250) {
+            state.dms[key] = state.dms[key].slice(-250);
+        }
         saveState();
+        const chatMsg = toChatMessage(msg);
         const peer = state.users.find((u) => u.usernameLower === targetUsername.toLowerCase());
         if (peer) {
-            broadcastToUser(peer.id, { type: 'chat:dm', threadKey: key, message: toChatMessage(msg) });
+            broadcastToUser(peer.id, {
+                type: 'dm:message',
+                threadKey: key,
+                peerUsername: canonicalSender,
+                message: chatMsg,
+            });
+            if (options.notify !== false) {
+                extStore?.pushNotification(
+                    peer.id,
+                    'dm',
+                    options.notifyTitle || `New DM from ${canonicalSender}`,
+                    content.slice(0, 120),
+                );
+            }
         }
     },
     requireAuth,
@@ -1446,6 +1622,10 @@ extStore = createExtendedStore({
     },
 });
 extStore.registerRoutes(app);
+const cinemaStore = createCinemaStore(DATA_DIR);
+cinemaStore.registerRoutes(app, { requireAuth, requireStaff });
+const musicStore = createMusicStore(DATA_DIR);
+musicStore.registerRoutes(app, { requireAuth, requireStaff });
 // Create HTTP + WebSocket Server on the same port
 const httpServer = http.createServer(app);
 const wss = new WebSocketServer({ server: httpServer, path: '/ws' });
@@ -1579,6 +1759,10 @@ wss.on('connection', (ws) => {
             const content = typeof msg.content === 'string' ? msg.content.trim().slice(0, 800) : '';
             if (!toUsername || !content)
                 return;
+            if (isOfficialDmId(toUsername)) {
+                sendJson(ws, { type: 'room:error', error: 'You cannot reply directly to official PixelRush messages.' });
+                return;
+            }
             const peer = state.users.find((u) => u.usernameLower === toUsername.toLowerCase());
             if (!peer) {
                 sendJson(ws, { type: 'room:error', error: `User "${toUsername}" not found.` });
@@ -1613,6 +1797,7 @@ wss.on('connection', (ws) => {
                 peerUsername: user.username,
                 message: chatMsg,
             });
+            extStore?.pushNotification(peer.id, 'dm', `New DM from ${user.username}`, content.slice(0, 120));
             return;
         }
     });
@@ -1634,8 +1819,13 @@ async function startServer() {
     }
     else {
         const distDir = path.resolve(__dirname, 'dist');
+        app.use('/PixelRushWeb', express.static(distDir));
         app.use(express.static(distDir));
-        app.get('*', (_req, res) => {
+        app.get('*', (req, res) => {
+            if (req.path.startsWith('/api/') || req.path.startsWith('/assets/') || req.path.startsWith('/PixelRushWeb/assets/') || /\.[a-z0-9]+$/i.test(req.path)) {
+                res.status(404).end();
+                return;
+            }
             res.sendFile(path.join(distDir, 'index.html'));
         });
     }

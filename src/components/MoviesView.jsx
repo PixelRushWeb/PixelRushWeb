@@ -1,907 +1,1527 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Bookmark,
   ChevronLeft,
+  ChevronRight,
   Clock,
-  ExternalLink,
   Film,
-  Flame,
   Heart,
+  Info,
+  Loader2,
   Play,
-  Search,
-  Sparkles,
-  Star,
-  Trash2,
-  Tv,
-  Globe,
-  Filter,
-  Check,
   RefreshCcw,
-  AlertCircle,
+  Search,
   Shield,
-  Lock,
-  Plus,
+  ShieldCheck,
+  Star,
 } from 'lucide-react';
-import { CinemaPlayer } from './CinemaPlayer.jsx';
-import { CinemaAdminModal } from './CinemaAdminModal.jsx';
+import { CinemaImage } from './cinema/CinemaImage.jsx';
+import { MovieCard } from './cinema/MovieCard.jsx';
+import { MovieRow } from './cinema/MovieRow.jsx';
+import { MovieSearch } from './cinema/MovieSearch.jsx';
+import { MovieDetailsPage } from './cinema/MovieDetailsPage.jsx';
+import { MoviePlayer } from './cinema/MoviePlayer.jsx';
+import { CinemaAdminPanel } from './cinema/CinemaAdminPanel.jsx';
+import { ProviderFilterBar } from './cinema/ProviderFilterBar.jsx';
+import { useCinemaUserState } from '../hooks/useCinemaUserState.js';
+import {
+  fetchCatalog,
+  fetchCinemaStatus,
+  fetchFreeHomepageFeeds,
+  fetchRecommendations,
+  fetchStreamingCatalog,
+  fetchWatchProviders,
+  recordMovieView,
+  searchArchive,
+  searchCinema,
+  searchWikimedia,
+} from '../services/cinemaApi.js';
+import {
+  canPlayMovie,
+  dedupeById,
+  getMediaMetaLine,
+  getSafeTrailerEmbedUrl,
+  isVerifiedFreeMovie,
+  sanitizeEmbedUrl,
+} from '../utils/cinemaHelpers.js';
 
-const DEFAULT_MOVIES = [
+const FREE_HOME_SECTIONS = [
   {
-    id: 'night-of-the-living-dead',
-    title: 'Night of the Living Dead',
-    category: 'Horror',
-    genres: ['Horror', 'Classic', 'Thriller'],
-    releaseYear: '1968',
-    runtime: '1h 36m',
-    director: 'George A. Romero',
-    description: 'A group of people hide from bloodthirsty ghouls in a farmhouse in Pennsylvania. Widely regarded as a masterpiece and the origin of the modern zombie film.',
-    thumbnail: 'https://images.unsplash.com/photo-1509198397868-475647b2a1e5?w=800&q=80',
-    banner: 'https://images.unsplash.com/photo-1509198397868-475647b2a1e5?w=1600&q=85',
-    videoUrl: 'https://archive.org/download/night_of_the_living_dead/night_of_the_living_dead_512kb.mp4',
-    sourceType: 'Internet Archive',
-    licenseInfo: 'Public Domain (Verified)',
-    featured: true,
+    id: 'free_trending',
+    title: 'Trending Free Movies',
+    subtitle: 'Most watched free titles and playable classics this week',
+    kind: 'tmdb_plus_local',
+    localMatch: (m) => m.categories?.includes('Trending'),
   },
   {
-    id: 'plan-9-from-outer-space',
-    title: 'Plan 9 from Outer Space',
-    category: 'Sci-Fi',
-    genres: ['Sci-Fi', 'Classic', 'Adventure'],
-    releaseYear: '1959',
-    runtime: '1h 19m',
-    director: 'Ed Wood',
-    description: 'Aliens resurrect the dead on Earth to stop humanity from creating a doomsday weapon that could destroy the universe.',
-    thumbnail: 'https://images.unsplash.com/photo-1534447677768-be436bb09401?w=800&q=80',
-    banner: 'https://images.unsplash.com/photo-1534447677768-be436bb09401?w=1600&q=85',
-    videoUrl: 'https://archive.org/download/Plan9fromOuterSpace_1959/Plan_9_from_Outer_Space_512kb.mp4',
-    sourceType: 'Internet Archive',
-    licenseInfo: 'Public Domain (Verified)',
-    featured: false,
+    id: 'free_movies',
+    title: 'Popular Free Movies',
+    subtitle: 'Verified free streaming and full-length open films',
+    kind: 'tmdb_plus_local',
+    localMatch: (m) => m.categories?.includes('Popular') || m.categories?.includes('Top Rated'),
   },
   {
-    id: 'his-girl-friday',
-    title: 'His Girl Friday',
-    category: 'Comedy',
-    genres: ['Comedy', 'Romance', 'Classic'],
-    releaseYear: '1940',
-    runtime: '1h 32m',
-    director: 'Howard Hawks',
-    description: 'A newspaper editor uses every trick in the book to prevent his ex-wife from marrying a dull insurance man.',
-    thumbnail: 'https://images.unsplash.com/photo-1485846234645-a62644f84728?w=800&q=80',
-    banner: 'https://images.unsplash.com/photo-1485846234645-a62644f84728?w=1600&q=85',
-    videoUrl: 'https://archive.org/download/HisGirlFriday_201503/HisGirlFriday.mp4',
-    sourceType: 'Internet Archive',
-    licenseInfo: 'Public Domain (Verified)',
-    featured: true,
+    id: 'free_recent',
+    title: 'Recently Added',
+    subtitle: 'Latest additions across verified free collections',
+    kind: 'tmdb_plus_local',
+    localMatch: (m) => m.categories?.includes('Recently Added') || m.categories?.includes('Recently Released'),
   },
   {
-    id: 'charade',
-    title: 'Charade',
-    category: 'Trending Classics',
-    genres: ['Action', 'Comedy', 'Mystery'],
-    releaseYear: '1963',
-    runtime: '1h 53m',
-    director: 'Stanley Donen',
-    description: 'Romance and suspense ensue in Paris as a woman is pursued by several men who want a fortune her murdered husband had stolen.',
-    thumbnail: 'https://images.unsplash.com/photo-1536440136628-849c177e76a1?w=800&q=80',
-    banner: 'https://images.unsplash.com/photo-1536440136628-849c177e76a1?w=1600&q=85',
-    videoUrl: 'https://archive.org/download/Charade1963/Charade1963_512kb.mp4',
-    sourceType: 'Internet Archive',
-    licenseInfo: 'Public Domain (Verified)',
-    featured: false,
+    id: 'public_domain',
+    title: 'Public Domain Classics',
+    subtitle: 'Verified public-domain films streaming free directly inside PixelRush',
+    kind: 'public_domain',
+    provider: 'archive',
   },
   {
-    id: 'le-voyage-dans-la-lune',
-    title: 'A Trip to the Moon (Le Voyage dans la Lune)',
-    category: 'Short Films',
-    genres: ['Sci-Fi', 'Adventure', 'Animation'],
-    releaseYear: '1902',
-    runtime: '14m',
-    director: 'Georges Méliès',
-    description: 'A seminal silent sci-fi short film following a group of astronomers who travel to the moon in a cannon-propelled capsule.',
-    thumbnail: 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=800&q=80',
-    banner: 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=1600&q=85',
-    videoUrl: 'https://archive.org/download/LeVoyageDansLaLune1902/A_Trip_to_the_Moon_512kb.mp4',
-    sourceType: 'Internet Archive',
-    licenseInfo: 'Public Domain (Verified)',
-    featured: false,
+    id: 'free_action',
+    title: 'Free Action',
+    subtitle: 'Explosive stunts, crime capers, and classic martial arts',
+    kind: 'tmdb_plus_local',
+    genre: 'Action',
   },
   {
-    id: 'big-buck-bunny',
-    title: 'Big Buck Bunny',
-    category: 'Animation',
-    genres: ['Animation', 'Comedy', 'Adventure'],
-    releaseYear: '2008',
-    runtime: '10m',
-    director: 'Sacha Goedegebure',
-    description: 'A large and lovable rabbit deals with three bullying rodents in a delightful animated short film.',
-    thumbnail: 'https://images.unsplash.com/photo-1535223289827-42f1e9919769?w=800&q=80',
-    banner: 'https://images.unsplash.com/photo-1535223289827-42f1e9919769?w=1600&q=85',
-    videoUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4',
-    sourceType: 'PixelRush Library',
-    licenseInfo: 'Creative Commons Attribution 3.0',
-    featured: false,
+    id: 'free_horror',
+    title: 'Free Horror',
+    subtitle: 'Cult midnight chillers, haunted classics, and creature features',
+    kind: 'tmdb_plus_local',
+    genre: 'Horror',
   },
   {
-    id: 'tears-of-steel',
-    title: 'Tears of Steel',
-    category: 'Sci-Fi',
-    genres: ['Sci-Fi', 'Action'],
-    releaseYear: '2012',
-    runtime: '12m',
-    director: 'Ian Hubert',
-    description: 'In a dystopian future, a group of warriors and scientists gather at the Old Amsterdam canal to stage a desperate rescue.',
-    thumbnail: 'https://images.unsplash.com/photo-1508739773434-c26b3d09e071?w=800&q=80',
-    banner: 'https://images.unsplash.com/photo-1508739773434-c26b3d09e071?w=1600&q=85',
-    videoUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/TearsOfSteel.mp4',
-    sourceType: 'PixelRush Library',
-    licenseInfo: 'Creative Commons Attribution',
-    featured: false,
+    id: 'free_comedy',
+    title: 'Free Comedy',
+    subtitle: 'Screwball classics, slapstick legends, and free laughs',
+    kind: 'tmdb_plus_local',
+    genre: 'Comedy',
+  },
+  {
+    id: 'free_adventure',
+    title: 'Free Adventure',
+    subtitle: 'High-seas expeditions, swashbucklers, and grand quests',
+    kind: 'tmdb_plus_local',
+    genre: 'Adventure',
+  },
+  {
+    id: 'free_scifi',
+    title: 'Free Sci-Fi',
+    subtitle: 'Space odysseys, dystopian futures, and vintage atomic cinema',
+    kind: 'tmdb_plus_local',
+    genre: 'Sci-Fi',
+  },
+  {
+    id: 'free_animation',
+    title: 'Free Animation',
+    subtitle: 'Hand-drawn classics, short films, and open-licensed animation',
+    kind: 'tmdb_plus_local',
+    genre: 'Animation',
+  },
+  {
+    id: 'free_documentaries',
+    title: 'Free Documentaries',
+    subtitle: 'Real-world investigations, space flights, and restored history',
+    kind: 'tmdb_plus_local',
+    genre: 'Documentary',
+    mode: 'documentaries',
+  },
+  {
+    id: 'free_tv',
+    title: 'Free TV Shows',
+    subtitle: 'Free-to-stream series and vintage television broadcasts',
+    kind: 'tv',
+    mode: 'tv',
   },
 ];
 
-const CATEGORIES = [
-  'All',
-  'Trending Classics',
-  'Public Domain Movies',
-  'Action',
-  'Comedy',
-  'Horror',
-  'Adventure',
-  'Sci-Fi',
-  'Animation',
-  'Documentaries',
-  'Short Films',
-  'Recently Added',
-];
+export function MoviesView({ user = null, token = null, onOpenAuth }) {
+  const [status, setStatus] = useState({ tmdbConfigured: false, genres: [] });
+  const [movies, setMovies] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
 
-export function MoviesView({ user }) {
-  const [movies, setMovies] = useState(DEFAULT_MOVIES);
-  const [activeCategory, setActiveCategory] = useState('All');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [activeTab, setActiveTab] = useState('catalog'); // catalog, archive, wikimedia, watchlist, favorites, history
+  const [freeHomeRows, setFreeHomeRows] = useState({});
+  const [recommendations, setRecommendations] = useState([]);
+
+  // Free provider & country region state (default US)
+  const [region, setRegion] = useState('US');
+  const [providerCatalog, setProviderCatalog] = useState({ featured: [], otherProviders: [], allProviders: [] });
+  const [selectedProvider, setSelectedProvider] = useState('all');
+  const [browseMode, setBrowseMode] = useState('all'); // all | playable | public_domain | ads | movie | tv | documentaries
+  const [providerResults, setProviderResults] = useState([]);
+  const [providerPage, setProviderPage] = useState(1);
+  const [providerTotalPages, setProviderTotalPages] = useState(1);
+  const [providerLoading, setProviderLoading] = useState(false);
+  const [providerError, setProviderError] = useState(null);
+
+  // Navigation state
+  const [activeTab, setActiveTab] = useState('browse'); // browse | watchlist | favorites | history | archive | wikimedia | admin
   const [selectedMovie, setSelectedMovie] = useState(null);
   const [playingMovie, setPlayingMovie] = useState(null);
-  const [showAdminModal, setShowAdminModal] = useState(false);
+  const [playingMode, setPlayingMode] = useState('auto');
 
-  // User lists
-  const [watchlist, setWatchlist] = useState([]);
-  const [favorites, setFavorites] = useState([]);
-  const [history, setHistory] = useState([]);
-  const [progressMap, setProgressMap] = useState({});
+  // Universal search & browse filter state
+  const [searchInput, setSearchInput] = useState('');
+  const [activeSearchQuery, setActiveSearchQuery] = useState('');
+  const [searchSource, setSearchSource] = useState('all');
+  const [selectedGenre, setSelectedGenre] = useState('All');
+  const [sortBy, setSortBy] = useState('popular');
+  const [searchPage, setSearchPage] = useState(1);
+  const [searchTotalPages, setSearchTotalPages] = useState(1);
+  const [searchResults, setSearchResults] = useState([]);
+  const [searchPeople, setSearchPeople] = useState([]);
+  const [isSearching, setIsSearching] = useState(false);
 
-  // External source searches
+  // Archive tab state
+  const [archiveInput, setArchiveInput] = useState('classic feature film');
   const [archiveResults, setArchiveResults] = useState([]);
+  const [archivePage, setArchivePage] = useState(1);
+  const [archiveTotalPages, setArchiveTotalPages] = useState(1);
   const [archiveLoading, setArchiveLoading] = useState(false);
-  const [archiveQuery, setArchiveQuery] = useState('silent film OR classic feature');
+  const [archiveError, setArchiveError] = useState(null);
 
-  const [wikimediaResults, setWikimediaResults] = useState([]);
-  const [wikimediaLoading, setWikimediaLoading] = useState(false);
+  // Wikimedia tab state
+  const [wikiInput, setWikiInput] = useState('');
+  const [wikiResults, setWikiResults] = useState([]);
+  const [wikiLoading, setWikiLoading] = useState(false);
+  const [wikiError, setWikiError] = useState(null);
 
-  const isStaff = user?.role === 'owner' || user?.role === 'admin' || user?.role === 'mod';
+  const {
+    userState,
+    toggleWatchlist,
+    toggleFavorite,
+    recordProgress,
+    addSearchTerm,
+    removeSearchTerm,
+    clearSearchHistory,
+  } = useCinemaUserState({ user, token });
 
-  // Load from local storage / backend sync
+  const isStaff =
+    user?.role === 'owner' ||
+    user?.role === 'admin' ||
+    user?.role === 'mod' ||
+    (Array.isArray(user?.assignedTagIds) &&
+      (user.assignedTagIds.includes('admin') || user.assignedTagIds.includes('mod')));
+
+  // Initial load: provider status + catalog + batched free homepage sections
   useEffect(() => {
-    try {
-      const savedWatchlist = localStorage.getItem('pixelrush_cinema_watchlist');
-      if (savedWatchlist) setWatchlist(JSON.parse(savedWatchlist));
+    let cancelled = false;
+    async function boot() {
+      setLoading(true);
+      setLoadError(null);
+      try {
+        const [st, cat] = await Promise.all([
+          fetchCinemaStatus().catch(() => ({ tmdbConfigured: false, genres: [] })),
+          fetchCatalog({ limit: 100 }),
+        ]);
+        if (cancelled) return;
+        setStatus(st);
+        setMovies(Array.isArray(cat?.movies) ? cat.movies : []);
 
-      const savedFavs = localStorage.getItem('pixelrush_cinema_favorites');
-      if (savedFavs) setFavorites(JSON.parse(savedFavs));
-
-      const savedHist = localStorage.getItem('pixelrush_cinema_history');
-      if (savedHist) setHistory(JSON.parse(savedHist));
-
-      const savedProg = localStorage.getItem('pixelrush_cinema_progress');
-      if (savedProg) setProgressMap(JSON.parse(savedProg));
-
-      const savedCustomMovies = localStorage.getItem('pixelrush_cinema_custom_movies');
-      if (savedCustomMovies) {
-        const parsed = JSON.parse(savedCustomMovies);
-        setMovies([...DEFAULT_MOVIES, ...parsed]);
+        if (st?.tmdbConfigured) {
+          fetchFreeHomepageFeeds(region)
+            .then((res) => {
+              if (!cancelled && res?.rows) {
+                setFreeHomeRows(res.rows);
+              }
+            })
+            .catch(() => {
+              if (!cancelled) setFreeHomeRows({});
+            });
+        } else {
+          setFreeHomeRows({});
+        }
+      } catch (err) {
+        if (!cancelled) setLoadError(err.message || 'Could not load PixelRush Cinema.');
+      } finally {
+        if (!cancelled) setLoading(false);
       }
-    } catch {
-      // ignore
     }
-  }, []);
+    boot();
+    return () => {
+      cancelled = true;
+    };
+  }, [region]);
 
-  const saveToStorage = (key, val) => {
-    try {
-      localStorage.setItem(key, JSON.stringify(val));
-    } catch {
-      // ignore
+  // Dynamically load TMDB Free Watch Providers catalog for the active region
+  useEffect(() => {
+    if (!status?.tmdbConfigured) {
+      setProviderCatalog({ featured: [], otherProviders: [], allProviders: [] });
+      return;
     }
-  };
+    let cancelled = false;
+    fetchWatchProviders(region, 'movie')
+      .then((cat) => {
+        if (!cancelled && cat) setProviderCatalog(cat);
+      })
+      .catch(() => {});
 
-  const handleToggleWatchlist = (movieId) => {
-    let next;
-    if (watchlist.includes(movieId)) {
-      next = watchlist.filter((id) => id !== movieId);
-    } else {
-      next = [...watchlist, movieId];
+    return () => {
+      cancelled = true;
+    };
+  }, [status?.tmdbConfigured, region]);
+
+  // Load paginated free provider / mode filtered catalog when user selects a provider or mode
+  const isProviderFilterActive = selectedProvider !== 'all' || browseMode !== 'all';
+
+  const loadProviderGrid = useCallback(
+    async ({ provider = selectedProvider, mode = browseMode, page = 1, genre = selectedGenre, targetRegion = region } = {}) => {
+      setProviderLoading(true);
+      setProviderError(null);
+      setProviderPage(page);
+
+      try {
+        if (mode === 'playable') {
+          let list = movies.filter((m) => canPlayMovie(m) || sanitizeEmbedUrl(m.embedUrl));
+          if (genre && genre !== 'All') {
+            list = list.filter(
+              (m) =>
+                (Array.isArray(m.genres) && m.genres.some((g) => g.toLowerCase() === genre.toLowerCase())) ||
+                m.category?.toLowerCase() === genre.toLowerCase(),
+            );
+          }
+          setProviderResults(list);
+          setProviderTotalPages(1);
+          return;
+        }
+
+        if (mode === 'public_domain' || provider === 'archive') {
+          const localArchive = movies.filter(
+            (m) =>
+              canPlayMovie(m) &&
+              (mode === 'public_domain'
+                ? /public domain|cc0/i.test(String(m.licenseInfo || '')) ||
+                  String(m.category || '').toLowerCase().includes('public')
+                : String(m.sourceType || '').toLowerCase().includes('archive')),
+          );
+          const remote = await searchArchive(genre && genre !== 'All' ? genre : 'classic feature film', page).catch(() => ({
+            results: [],
+            totalPages: 1,
+          }));
+          const merged = dedupeById([
+            ...(page === 1 ? localArchive : []),
+            ...(Array.isArray(remote?.results) ? remote.results : []),
+          ]).filter((m) => isVerifiedFreeMovie(m));
+          setProviderResults(merged);
+          setProviderTotalPages(Number(remote?.totalPages || 1));
+          return;
+        }
+
+        if (provider === 'wikimedia') {
+          const wiki = await searchWikimedia(genre && genre !== 'All' ? genre : '');
+          const filtered = (Array.isArray(wiki?.results) ? wiki.results : []).filter((m) => isVerifiedFreeMovie(m));
+          setProviderResults(filtered);
+          setProviderTotalPages(1);
+          return;
+        }
+
+        const effectiveGenre = mode === 'documentaries' ? 'Documentary' : genre;
+
+        if (!status?.tmdbConfigured) {
+          let localFiltered = movies.filter((m) => canPlayMovie(m));
+          if (mode === 'tv') {
+            localFiltered = localFiltered.filter((m) => m.mediaType === 'tv');
+          } else if (mode === 'movie') {
+            localFiltered = localFiltered.filter((m) => m.mediaType !== 'tv');
+          } else if (mode === 'documentaries') {
+            localFiltered = localFiltered.filter(
+              (m) =>
+                String(m.category || '').toLowerCase().includes('documentar') ||
+                (Array.isArray(m.genres) && m.genres.some((g) => /documentar/i.test(g))),
+            );
+          }
+          if (effectiveGenre && effectiveGenre !== 'All') {
+            localFiltered = localFiltered.filter(
+              (m) =>
+                (Array.isArray(m.genres) && m.genres.some((g) => g.toLowerCase() === effectiveGenre.toLowerCase())) ||
+                m.category?.toLowerCase() === effectiveGenre.toLowerCase(),
+            );
+          }
+          setProviderResults(localFiltered);
+          setProviderTotalPages(1);
+          return;
+        }
+
+        const mediaType = mode === 'tv' ? 'tv' : 'movie';
+        const monetization = mode === 'ads' ? 'ads' : 'free|ads';
+        const isNumericKey = provider.startsWith('id-');
+        const res = await fetchStreamingCatalog({
+          provider: isNumericKey || provider === 'all' ? '' : provider,
+          providerId: isNumericKey ? Number(provider.slice(3)) : '',
+          mediaType,
+          feed: 'popular',
+          monetization,
+          region: targetRegion,
+          page,
+          genre: effectiveGenre,
+        });
+        const items = (Array.isArray(res?.results) ? res.results : []).filter((m) => isVerifiedFreeMovie(m));
+        setProviderResults(items);
+        setProviderTotalPages(Number(res?.totalPages || 1));
+      } catch (err) {
+        setProviderError(err.message || 'Could not load free streaming titles.');
+        setProviderResults([]);
+      } finally {
+        setProviderLoading(false);
+      }
+    },
+    [selectedProvider, browseMode, selectedGenre, region, status?.tmdbConfigured, movies],
+  );
+
+  useEffect(() => {
+    if (activeSearchQuery) return;
+    if (selectedProvider === 'all' && browseMode === 'all') {
+      setProviderResults([]);
+      setProviderError(null);
+      return;
     }
-    setWatchlist(next);
-    saveToStorage('pixelrush_cinema_watchlist', next);
-  };
+    loadProviderGrid({ provider: selectedProvider, mode: browseMode, page: 1, genre: selectedGenre, targetRegion: region });
+  }, [selectedProvider, browseMode, selectedGenre, region, activeSearchQuery, loadProviderGrid]);
 
-  const handleToggleFavorite = (movieId) => {
-    let next;
-    if (favorites.includes(movieId)) {
-      next = favorites.filter((id) => id !== movieId);
-    } else {
-      next = [...favorites, movieId];
+  // Load personalized recommendations when signed in and library changes
+  useEffect(() => {
+    if (!token) {
+      setRecommendations([]);
+      return;
     }
-    setFavorites(next);
-    saveToStorage('pixelrush_cinema_favorites', next);
-  };
+    let cancelled = false;
+    fetchRecommendations(token)
+      .then((data) => {
+        if (!cancelled && Array.isArray(data?.recommendations)) {
+          setRecommendations(data.recommendations);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [token, userState.watchlist.length, userState.favorites.length, userState.history.length]);
 
-  const handleProgressUpdate = (movieId, currentTime, duration) => {
-    const nextProg = { ...progressMap, [movieId]: currentTime };
-    setProgressMap(nextProg);
-    saveToStorage('pixelrush_cinema_progress', nextProg);
+  const runUniversalSearch = useCallback(
+    async (
+      query,
+      {
+        page = 1,
+        source = searchSource,
+        sort = sortBy,
+        genre = selectedGenre,
+        provider = selectedProvider,
+        mode = browseMode,
+        targetRegion = region,
+      } = {},
+    ) => {
+      const clean = String(query || '').trim();
+      setActiveSearchQuery(clean);
+      setSearchPage(page);
+      if (!clean) {
+        setSearchResults([]);
+        setSearchPeople([]);
+        setSearchTotalPages(1);
+        return;
+      }
+      addSearchTerm(clean);
+      setIsSearching(true);
+      try {
+        const mediaType = mode === 'movie' || mode === 'tv' ? mode : '';
+        const effectiveGenre = mode === 'documentaries' ? 'Documentaries' : genre;
+        const effectiveSource = mode === 'playable' && source === 'all' ? 'library' : source;
+        const res = await searchCinema({
+          q: clean,
+          source: effectiveSource,
+          page,
+          sort,
+          genre: effectiveGenre,
+          provider: provider === 'all' ? '' : provider,
+          mediaType,
+          freeOnly: true,
+          adsOnly: mode === 'ads',
+          publicDomainOnly: mode === 'public_domain',
+          region: targetRegion,
+        });
+        setSearchResults(Array.isArray(res?.results) ? res.results : []);
+        setSearchPeople(Array.isArray(res?.people) ? res.people : []);
+        setSearchTotalPages(Number(res?.totalPages || 1));
+      } catch {
+        setSearchResults([]);
+        setSearchPeople([]);
+        setSearchTotalPages(1);
+      } finally {
+        setIsSearching(false);
+      }
+    },
+    [searchSource, sortBy, selectedGenre, selectedProvider, browseMode, region, addSearchTerm],
+  );
 
-    // Add to history if not last
-    if (!history.includes(movieId)) {
-      const nextHist = [movieId, ...history.slice(0, 19)];
-      setHistory(nextHist);
-      saveToStorage('pixelrush_cinema_history', nextHist);
+  // Re-run active search when filters change
+  useEffect(() => {
+    if (activeSearchQuery) {
+      runUniversalSearch(activeSearchQuery, {
+        page: 1,
+        source: searchSource,
+        sort: sortBy,
+        genre: selectedGenre,
+        provider: selectedProvider,
+        mode: browseMode,
+        targetRegion: region,
+      });
     }
-  };
+  }, [searchSource, sortBy, selectedGenre, selectedProvider, browseMode, region]);
 
-  // Search Internet Archive
-  const searchInternetArchive = async (e) => {
-    e?.preventDefault();
+  const loadArchive = useCallback(async (q = archiveInput, page = 1) => {
     setArchiveLoading(true);
+    setArchiveError(null);
+    setArchivePage(page);
     try {
-      const url = `https://archive.org/advancedsearch.php?q=mediatype:(movies)+AND+(${encodeURIComponent(archiveQuery)})+AND+rights:(public_domain+OR+cc0+OR+creative+commons)&fl=identifier,title,description,year,creator,rights,downloads&rows=20&output=json`;
-      const res = await fetch(url);
-      const data = await res.json();
-      const docs = data?.response?.docs || [];
-      
-      const formatted = docs.map((doc) => ({
-        id: `archive-${doc.identifier}`,
-        title: doc.title || doc.identifier,
-        category: 'Public Domain Movies',
-        genres: ['Classic', 'Archive'],
-        releaseYear: String(doc.year || '2026'),
-        runtime: '1h 30m',
-        director: doc.creator || 'Internet Archive Contributor',
-        description: doc.description || 'Verified public domain movie retrieved from Internet Archive moving image collection.',
-        thumbnail: `https://archive.org/services/img/${doc.identifier}`,
-        banner: `https://archive.org/services/img/${doc.identifier}`,
-        videoUrl: `https://archive.org/download/${doc.identifier}/${doc.identifier}.mp4`,
-        sourceType: 'Internet Archive',
-        licenseInfo: doc.rights || 'Public Domain',
-        isExternalArchive: true,
-      }));
-      setArchiveResults(formatted);
-    } catch {
+      const data = await searchArchive(q, page);
+      setArchiveResults(Array.isArray(data?.results) ? data.results : []);
+      setArchiveTotalPages(Number(data?.totalPages || 1));
+    } catch (err) {
+      setArchiveError(err.message || 'Could not reach Internet Archive.');
       setArchiveResults([]);
     } finally {
       setArchiveLoading(false);
     }
-  };
+  }, [archiveInput]);
 
-  // Search Wikimedia Commons
-  const searchWikimediaCommons = async () => {
-    setWikimediaLoading(true);
+  const loadWikimedia = useCallback(async (q = wikiInput) => {
+    setWikiLoading(true);
+    setWikiError(null);
     try {
-      const url = 'https://commons.wikimedia.org/w/api.php?action=query&generator=categorymembers&gcmtitle=Category:Public_domain_films_with_video&gcmlimit=20&prop=imageinfo&iiprop=url|extmetadata|mime&format=json&origin=*';
-      const res = await fetch(url);
-      const data = await res.json();
-      const pages = data?.query?.pages || {};
-      
-      const formatted = Object.values(pages)
-        .map((p) => {
-          const info = p.imageinfo?.[0];
-          if (!info || !info.url) return null;
-          return {
-            id: `wiki-${p.pageid}`,
-            title: p.title.replace(/^File:/, '').replace(/\.\w+$/, ''),
-            category: 'Public Domain Movies',
-            genres: ['Public Domain', 'Wikimedia'],
-            releaseYear: '2026',
-            runtime: '1h 00m',
-            director: info.extmetadata?.Artist?.value || 'Wikimedia Commons',
-            description: info.extmetadata?.ImageDescription?.value || 'Freely licensed film from Wikimedia Commons.',
-            thumbnail: info.url,
-            banner: info.url,
-            videoUrl: info.url,
-            sourceType: 'Wikimedia Commons',
-            licenseInfo: info.extmetadata?.LicenseShortName?.value || 'Public Domain / CC0',
-            isExternalWikimedia: true,
-          };
-        })
-        .filter(Boolean);
-      setWikimediaResults(formatted);
-    } catch {
-      setWikimediaResults([]);
+      const data = await searchWikimedia(q);
+      setWikiResults(Array.isArray(data?.results) ? data.results : []);
+    } catch (err) {
+      setWikiError(err.message || 'Could not reach Wikimedia Commons.');
+      setWikiResults([]);
     } finally {
-      setWikimediaLoading(false);
+      setWikiLoading(false);
     }
-  };
+  }, [wikiInput]);
 
+  // Lazy-load Archive / Wikimedia only when user opens those tabs
   useEffect(() => {
-    searchInternetArchive();
-    searchWikimediaCommons();
-  }, []);
-
-  // Admin handlers
-  const handleAddCustomMovie = (newMovie) => {
-    const item = { id: `custom-${Date.now()}`, ...newMovie };
-    const updated = [...movies, item];
-    setMovies(updated);
-    const customOnly = updated.filter((m) => m.id.startsWith('custom-'));
-    saveToStorage('pixelrush_cinema_custom_movies', customOnly);
-  };
-
-  const handleUpdateMovie = (id, updatedFields) => {
-    const updated = movies.map((m) => (m.id === id ? { ...m, ...updatedFields } : m));
-    setMovies(updated);
-    const customOnly = updated.filter((m) => m.id.startsWith('custom-'));
-    saveToStorage('pixelrush_cinema_custom_movies', customOnly);
-  };
-
-  const handleDeleteMovie = (id) => {
-    if (!confirm('Are you sure you want to delete this movie from the catalog?')) return;
-    const updated = movies.filter((m) => m.id !== id);
-    setMovies(updated);
-    const customOnly = updated.filter((m) => m.id.startsWith('custom-'));
-    saveToStorage('pixelrush_cinema_custom_movies', customOnly);
-  };
-
-  // Filtered movies
-  const filteredMovies = useMemo(() => {
-    let list = movies;
-
-    if (activeTab === 'watchlist') {
-      list = movies.filter((m) => watchlist.includes(m.id));
-    } else if (activeTab === 'favorites') {
-      list = movies.filter((m) => favorites.includes(m.id));
-    } else if (activeTab === 'history') {
-      list = history.map((id) => movies.find((m) => m.id === id)).filter(Boolean);
+    if (activeTab === 'archive' && archiveResults.length === 0 && !archiveLoading && !archiveError) {
+      loadArchive(archiveInput, 1);
     }
-
-    if (activeCategory !== 'All' && activeTab === 'catalog') {
-      list = list.filter((m) => m.category === activeCategory);
+    if (activeTab === 'wikimedia' && wikiResults.length === 0 && !wikiLoading && !wikiError) {
+      loadWikimedia(wikiInput);
     }
+  }, [activeTab]);
 
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
+  // Resolve items across catalog, free TMDB feeds, search, Archive, Wikimedia, and saved snapshots
+  const allKnownById = useMemo(() => {
+    const map = new Map();
+    for (const [id, snap] of Object.entries(userState.savedItems || {})) {
+      if (snap) map.set(id, snap);
+    }
+    for (const list of Object.values(freeHomeRows)) {
+      for (const item of list) map.set(item.id, item);
+    }
+    for (const item of providerResults) map.set(item.id, item);
+    for (const item of searchResults) map.set(item.id, item);
+    for (const item of archiveResults) map.set(item.id, item);
+    for (const item of wikiResults) map.set(item.id, item);
+    for (const item of movies) map.set(item.id, item);
+    return map;
+  }, [movies, freeHomeRows, providerResults, searchResults, archiveResults, wikiResults, userState.savedItems]);
+
+  const featuredMovie = useMemo(() => {
+    const picked = movies.find((m) => m.featured && canPlayMovie(m));
+    if (picked) return picked;
+    const trendingFree = (freeHomeRows.free_trending || [])[0];
+    return movies[0] || trendingFree || null;
+  }, [movies, freeHomeRows]);
+
+  const continueWatching = useMemo(() => {
+    return Object.entries(userState.progress || {})
+      .map(([id, info]) => {
+        const movie = allKnownById.get(id);
+        if (!movie || !canPlayMovie(movie)) return null;
+        return { ...movie, percent: info.percent || 0, updatedAt: info.updatedAt || 0 };
+      })
+      .filter((m) => m && m.percent > 1 && m.percent < 96)
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .slice(0, 12);
+  }, [userState.progress, allKnownById]);
+
+  const watchlistItems = useMemo(
+    () => userState.watchlist.map((id) => allKnownById.get(id)).filter(Boolean),
+    [userState.watchlist, allKnownById],
+  );
+  const favoriteItems = useMemo(
+    () => userState.favorites.map((id) => allKnownById.get(id)).filter(Boolean),
+    [userState.favorites, allKnownById],
+  );
+  const historyItems = useMemo(
+    () => userState.history.map((id) => allKnownById.get(id)).filter(Boolean),
+    [userState.history, allKnownById],
+  );
+
+  // Combine server recommendations with smart local genre-affinity fallback (works for guests too)
+  const effectiveRecommendations = useMemo(() => {
+    if (recommendations.length > 0) return recommendations;
+    const interacted = dedupeById([...watchlistItems, ...favoriteItems, ...historyItems]);
+    if (interacted.length === 0) return [];
+    const seenIds = new Set(interacted.map((m) => m.id));
+    const genreCounts = new Map();
+    for (const item of interacted) {
+      for (const g of item.genres || []) {
+        genreCounts.set(g, (genreCounts.get(g) || 0) + 1);
+      }
+    }
+    const candidates = dedupeById([...movies, ...Object.values(freeHomeRows).flat()])
+      .filter((m) => !seenIds.has(m.id) && isVerifiedFreeMovie(m));
+
+    return candidates
+      .map((m) => {
+        const score = (m.genres || []).reduce((acc, g) => acc + (genreCounts.get(g) || 0), 0);
+        return { m, score: score * 10 + (canPlayMovie(m) ? 3 : 0) + Number(m.rating || 0) * 0.2 };
+      })
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 12)
+      .map((entry) => entry.m);
+  }, [recommendations, watchlistItems, favoriteItems, historyItems, movies, freeHomeRows]);
+
+  // Filtered library grid when filtering by genre or sorting without a search query
+  const filteredCatalog = useMemo(() => {
+    let list = [...movies];
+    if (selectedGenre !== 'All') {
       list = list.filter(
         (m) =>
-          m.title.toLowerCase().includes(q) ||
-          m.description.toLowerCase().includes(q) ||
-          m.director?.toLowerCase().includes(q) ||
-          m.genres?.some((g) => g.toLowerCase().includes(q))
+          (Array.isArray(m.genres) && m.genres.some((g) => g.toLowerCase() === selectedGenre.toLowerCase())) ||
+          m.category?.toLowerCase() === selectedGenre.toLowerCase(),
       );
     }
+    const copy = [...list];
+    if (sortBy === 'top_rated') copy.sort((a, b) => Number(b.rating || 0) - Number(a.rating || 0));
+    else if (sortBy === 'newest') copy.sort((a, b) => Number(b.releaseYear || 0) - Number(a.releaseYear || 0));
+    else if (sortBy === 'oldest') copy.sort((a, b) => Number(a.releaseYear || 9999) - Number(b.releaseYear || 9999));
+    else if (sortBy === 'title') copy.sort((a, b) => String(a.title || '').localeCompare(String(b.title || '')));
+    else copy.sort((a, b) => Number(b.views || 0) - Number(a.views || 0));
+    return copy;
+  }, [movies, selectedGenre, sortBy]);
 
-    return list;
-  }, [movies, activeCategory, searchQuery, activeTab, watchlist, favorites, history]);
+  const getFreeSectionItems = (section) => {
+    const tmdbItems = (freeHomeRows[section.id] || []).filter((item) => isVerifiedFreeMovie(item));
+    const playableLocal = movies.filter((m) => canPlayMovie(m));
 
-  const featuredMovie = movies.find((m) => m.featured) || movies[0];
+    if (section.kind === 'public_domain') {
+      return dedupeById(
+        playableLocal.filter(
+          (m) =>
+            m.category === 'Public-Domain Movies' ||
+            (Array.isArray(m.categories) && m.categories.includes('Public-Domain Movies')) ||
+            (Array.isArray(m.categories) && m.categories.includes('Public Domain Classics')) ||
+            String(m.licenseInfo || '').toLowerCase().includes('public domain'),
+        ),
+      ).slice(0, 18);
+    }
+
+    if (section.kind === 'tv') {
+      const localTv = playableLocal.filter(
+        (m) => m.mediaType === 'tv' || m.category === 'TV Shows' || m.categories?.includes('Free TV Shows'),
+      );
+      return dedupeById([...localTv, ...tmdbItems]).slice(0, 18);
+    }
+
+    let matchedLocal = playableLocal;
+    if (section.genre) {
+      const gLower = section.genre.toLowerCase();
+      matchedLocal = playableLocal.filter(
+        (m) =>
+          (Array.isArray(m.genres) && m.genres.some((g) => g.toLowerCase().includes(gLower))) ||
+          String(m.category || '').toLowerCase().includes(gLower) ||
+          (Array.isArray(m.categories) && m.categories.some((c) => c.toLowerCase().includes(gLower))),
+      );
+    } else if (section.localMatch) {
+      matchedLocal = playableLocal.filter(section.localMatch);
+    }
+
+    if (section.id === 'free_recent') {
+      matchedLocal = [...matchedLocal].sort((a, b) => Number(b.releaseYear || 0) - Number(a.releaseYear || 0));
+    }
+
+    return dedupeById([...matchedLocal, ...tmdbItems]).slice(0, 18);
+  };
+
+  const handleWatch = useCallback((movie, mode = 'auto') => {
+    const canStream = canPlayMovie(movie);
+    const hasEmbed = Boolean(sanitizeEmbedUrl(movie?.embedUrl));
+    const hasTrailer = Boolean(getSafeTrailerEmbedUrl(movie?.trailerKey));
+    if (mode === 'trailer' && !hasTrailer) return;
+    if (mode === 'embed' && !hasEmbed) return;
+    if (mode === 'stream' && !canStream) return;
+    if (mode === 'auto' && !canStream && !hasEmbed && !hasTrailer) {
+      setSelectedMovie(movie);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    recordMovieView(movie.id);
+    setPlayingMode(mode);
+    setPlayingMovie(movie);
+  }, []);
+
+  const handleOpenDetails = useCallback((movie) => {
+    setSelectedMovie(movie);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const handleSelectSuggestion = (s) => {
+    if (s.item) {
+      handleOpenDetails(s.item);
+    } else if (s.type === 'genre' && s.query) {
+      setSelectedGenre(s.query);
+      setActiveSearchQuery('');
+      setSearchInput('');
+      setActiveTab('browse');
+    } else if (s.query) {
+      setSearchInput(s.query);
+      runUniversalSearch(s.query, { page: 1 });
+    }
+  };
+
+  const similarToSelected = useMemo(() => {
+    if (!selectedMovie) return [];
+    return movies
+      .filter(
+        (m) =>
+          m.id !== selectedMovie.id &&
+          (m.category === selectedMovie.category ||
+            (Array.isArray(m.genres) && m.genres.some((g) => (selectedMovie.genres || []).includes(g)))),
+      )
+      .slice(0, 8);
+  }, [selectedMovie, movies]);
+
+  const tabs = [
+    { id: 'browse', label: 'Browse Free Cinema' },
+    { id: 'watchlist', label: `Watchlist (${userState.watchlist.length})` },
+    { id: 'favorites', label: `Favorites (${userState.favorites.length})` },
+    { id: 'history', label: 'Recently Watched' },
+    { id: 'archive', label: 'Internet Archive' },
+    { id: 'wikimedia', label: 'Wikimedia Commons' },
+    ...(isStaff ? [{ id: 'admin', label: 'Manage Sources', icon: Shield }] : []),
+  ];
+
+  // Dedicated Movie Details View
+  if (selectedMovie) {
+    return (
+      <div className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6">
+        <MovieDetailsPage
+          movie={selectedMovie}
+          fallbackSimilar={similarToSelected}
+          isWatchlisted={userState.watchlist.includes(selectedMovie.id)}
+          isFavorited={userState.favorites.includes(selectedMovie.id)}
+          watchlist={userState.watchlist}
+          favorites={userState.favorites}
+          progressMap={userState.progress}
+          onBack={() => setSelectedMovie(null)}
+          onWatch={handleWatch}
+          onOpenDetails={handleOpenDetails}
+          onToggleWatchlist={toggleWatchlist}
+          onToggleFavorite={toggleFavorite}
+          region={region}
+        />
+
+        {playingMovie && (
+          <MoviePlayer
+            movie={playingMovie}
+            mode={playingMode}
+            initialProgress={userState.progress[playingMovie.id]?.currentTime || 0}
+            isWatchlisted={userState.watchlist.includes(playingMovie.id)}
+            isFavorited={userState.favorites.includes(playingMovie.id)}
+            onClose={() => setPlayingMovie(null)}
+            onProgressUpdate={recordProgress}
+            onToggleWatchlist={toggleWatchlist}
+            onToggleFavorite={toggleFavorite}
+          />
+        )}
+      </div>
+    );
+  }
 
   return (
-    <div className="space-y-6 pb-16">
-      {/* Top Banner Carousel / Hero */}
-      {activeTab === 'catalog' && !searchQuery && activeCategory === 'All' && featuredMovie && (
-        <div className="relative w-full aspect-[21/9] min-h-[320px] max-h-[480px] rounded-3xl overflow-hidden border border-[var(--border-subtle)] shadow-2xl group">
-          <img src={featuredMovie.banner || featuredMovie.thumbnail} alt={featuredMovie.title} className="w-full h-full object-cover brightness-75 group-hover:scale-105 transition-transform duration-700" />
-          <div className="absolute inset-0 bg-gradient-to-t from-[var(--bg-canvas)] via-black/50 to-transparent flex flex-col justify-end p-6 md:p-10 space-y-3">
-            <div className="flex items-center space-x-2">
-              <span className="px-2.5 py-1 bg-[var(--primary)] text-black font-display font-bold text-xs rounded-md uppercase tracking-wider">
-                Featured Classic
-              </span>
-              <span className="px-2.5 py-1 bg-black/60 backdrop-blur-md text-[var(--text-secondary)] font-mono text-xs rounded-md border border-[var(--border-subtle)]">
-                {featuredMovie.releaseYear} • {featuredMovie.runtime}
-              </span>
-              <span className="px-2.5 py-1 bg-emerald-500/20 text-emerald-400 font-mono text-xs rounded-md border border-emerald-500/30">
-                {featuredMovie.licenseInfo}
-              </span>
-            </div>
-            <h1 className="font-display font-extrabold text-2xl md:text-4xl text-white drop-shadow-lg max-w-2xl">
-              {featuredMovie.title}
-            </h1>
-            <p className="text-xs md:text-sm text-[var(--text-secondary)] line-clamp-2 max-w-xl">
-              {featuredMovie.description}
-            </p>
-            <div className="flex items-center space-x-4 pt-2">
-              <button
-                type="button"
-                onClick={() => setPlayingMovie(featuredMovie)}
-                className="px-6 py-3 rounded-xl bg-[var(--primary)] text-black font-display font-bold text-sm flex items-center space-x-2 hover:brightness-110 transition-all shadow-lg"
-              >
-                <Play className="h-5 w-5 fill-black" />
-                <span>Watch Now (Free)</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setSelectedMovie(featuredMovie)}
-                className="px-6 py-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] font-display font-bold text-sm hover:bg-[var(--bg-surface-hover)] transition-all"
-              >
-                Movie Details
-              </button>
-              {isStaff && (
-                <button
-                  type="button"
-                  onClick={() => setShowAdminModal(true)}
-                  className="px-4 py-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-amber-400 font-display font-bold text-sm flex items-center space-x-1.5 hover:bg-amber-500/20 transition-all"
-                >
-                  <Lock className="h-4 w-4" />
-                  <span>Admin Management</span>
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Header and Tabs */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+    <div className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6 space-y-8 pb-16">
+      {/* Header & Sub-Navigation */}
+      <div className="flex flex-col gap-4 border-b border-[var(--border-subtle)] pb-5 lg:flex-row lg:items-end lg:justify-between">
         <div>
-          <div className="flex items-center space-x-2">
-            <Film className="h-6 w-6 text-[var(--primary)]" />
-            <h2 className="font-display font-bold text-xl text-[var(--text-primary)]">PixelRush Cinema</h2>
-          </div>
-          <p className="text-xs text-[var(--text-secondary)] mt-1">
-            Free legal movie streaming library powered by Internet Archive, Wikimedia Commons, and curated public domain classics.
+          <h1 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-[var(--text-primary)]">
+            PixelRush Cinema
+          </h1>
+          <p className="mt-1 text-xs sm:text-sm text-[var(--text-secondary)]">
+            100% free movies, TV shows &amp; public-domain cinema — streaming directly inside PixelRush from Internet Archive, Wikimedia Commons, and verified free collections.
           </p>
         </div>
 
-        <div className="flex items-center flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => setActiveTab('catalog')}
-            className={`px-4 py-2 rounded-xl font-display text-xs font-bold transition-all ${
-              activeTab === 'catalog' ? 'bg-[var(--primary)] text-black shadow-lg' : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-white border border-[var(--border-subtle)]'
-            }`}
-          >
-            Movie Catalog
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('archive')}
-            className={`px-4 py-2 rounded-xl font-display text-xs font-bold transition-all ${
-              activeTab === 'archive' ? 'bg-[var(--primary)] text-black shadow-lg' : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-white border border-[var(--border-subtle)]'
-            }`}
-          >
-            Internet Archive Search
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('wikimedia')}
-            className={`px-4 py-2 rounded-xl font-display text-xs font-bold transition-all ${
-              activeTab === 'wikimedia' ? 'bg-[var(--primary)] text-black shadow-lg' : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-white border border-[var(--border-subtle)]'
-            }`}
-          >
-            Wikimedia Commons
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('watchlist')}
-            className={`px-4 py-2 rounded-xl font-display text-xs font-bold transition-all ${
-              activeTab === 'watchlist' ? 'bg-[var(--primary)] text-black shadow-lg' : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-white border border-[var(--border-subtle)]'
-            }`}
-          >
-            Watchlist ({watchlist.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('favorites')}
-            className={`px-4 py-2 rounded-xl font-display text-xs font-bold transition-all ${
-              activeTab === 'favorites' ? 'bg-[var(--primary)] text-black shadow-lg' : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-white border border-[var(--border-subtle)]'
-            }`}
-          >
-            Favorites ({favorites.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('history')}
-            className={`px-4 py-2 rounded-xl font-display text-xs font-bold transition-all ${
-              activeTab === 'history' ? 'bg-[var(--primary)] text-black shadow-lg' : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-white border border-[var(--border-subtle)]'
-            }`}
-          >
-            Recently Watched
-          </button>
-          {isStaff && (
-            <button
-              type="button"
-              onClick={() => setShowAdminModal(true)}
-              className="px-4 py-2 rounded-xl bg-amber-500/20 border border-amber-500/40 text-amber-400 font-display text-xs font-bold flex items-center space-x-1 hover:bg-amber-500/30 transition-all"
-            >
-              <Shield className="h-3.5 w-3.5" />
-              <span>Admin Panel</span>
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Search and Category Filter (Catalog Tab) */}
-      {activeTab === 'catalog' && (
-        <div className="space-y-4">
-          <div className="relative">
-            <Search className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-[var(--text-muted)]" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search movies by title, director, genre, or description..."
-              className="w-full rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] pl-11 pr-4 py-3 text-sm text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:border-[var(--primary)] outline-none shadow-sm"
-            />
-          </div>
-
-          <div className="flex items-center space-x-2 overflow-x-auto pb-2 scrollbar-none">
-            {CATEGORIES.map((cat) => (
+        <nav aria-label="Cinema sections" className="flex flex-wrap items-center gap-1.5">
+          {tabs.map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
+            return (
               <button
-                key={cat}
+                key={tab.id}
                 type="button"
-                onClick={() => setActiveCategory(cat)}
-                className={`px-4 py-2 rounded-xl font-display text-xs font-bold whitespace-nowrap transition-all ${
-                  activeCategory === cat
-                    ? 'bg-[var(--primary)] text-black shadow-md'
-                    : 'bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-white'
+                onClick={() => setActiveTab(tab.id)}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                  active
+                    ? 'pr-glow-btn'
+                    : 'border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--accent-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
-                {cat}
+                {Icon && <Icon className="h-3.5 w-3.5" />}
+                {tab.label}
               </button>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Internet Archive Search Tab */}
-      {activeTab === 'archive' && (
-        <div className="space-y-6">
-          <form onSubmit={searchInternetArchive} className="flex gap-3">
-            <input
-              type="text"
-              value={archiveQuery}
-              onChange={(e) => setArchiveQuery(e.target.value)}
-              placeholder="Search Internet Archive moving image collections..."
-              className="flex-1 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3 text-sm text-[var(--text-primary)] focus:border-[var(--primary)] outline-none"
-            />
-            <button
-              type="submit"
-              className="px-6 py-3 rounded-2xl bg-[var(--primary)] text-black font-display font-bold text-xs hover:brightness-110 transition-all flex items-center space-x-2"
-            >
-              <Search className="h-4 w-4" />
-              <span>Search Archive</span>
-            </button>
-          </form>
-
-          {archiveLoading ? (
-            <div className="text-center py-12 text-[var(--text-secondary)] font-mono text-xs">Querying Internet Archive API...</div>
-          ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
-              {archiveResults.map((m) => (
-                <div
-                  key={m.id}
-                  className="group relative rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] overflow-hidden flex flex-col hover:border-[var(--primary)] transition-all shadow-lg"
-                >
-                  <div className="relative aspect-[2/3] overflow-hidden bg-black">
-                    <img src={m.thumbnail} alt={m.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
-                    <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center space-x-2 p-2">
-                      <button
-                        type="button"
-                        onClick={() => setPlayingMovie(m)}
-                        className="p-3 rounded-full bg-[var(--primary)] text-black hover:scale-110 transition-transform shadow-lg"
-                        title="Watch Now"
-                      >
-                        <Play className="h-5 w-5 fill-black" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedMovie(m)}
-                        className="p-3 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-white hover:scale-110 transition-transform"
-                        title="Details"
-                      >
-                        <ExternalLink className="h-5 w-5" />
-                      </button>
-                    </div>
-                  </div>
-                  <div className="p-3 flex flex-col flex-1 justify-between">
-                    <div>
-                      <h4 className="font-display font-bold text-xs text-[var(--text-primary)] line-clamp-1">{m.title}</h4>
-                      <p className="text-[11px] text-[var(--text-secondary)] font-mono mt-0.5">{m.releaseYear}</p>
-                    </div>
-                    <span className="mt-2 inline-block px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 font-mono text-[9px]">
-                      {m.sourceType}
-                    </span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Wikimedia Commons Tab */}
-      {activeTab === 'wikimedia' && (
-        <div className="space-y-6">
-          <div className="flex items-center justify-between">
-            <h3 className="font-display font-bold text-base text-[var(--text-primary)]">Wikimedia Commons Public Domain Films</h3>
-            <button
-              type="button"
-              onClick={searchWikimediaCommons}
-              className="px-4 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-display font-bold text-[var(--text-primary)] hover:border-[var(--primary)] transition-all flex items-center space-x-1.5"
-            >
-              <RefreshCcw className="h-3.5 w-3.5" />
-              <span>Refresh Wikimedia</span>
-            </button>
-          </div>
-
-          {wikimediaLoading ? (
-            <div className="text-center py-12 text-[var(--text-secondary)] font-mono text-xs">Fetching Wikimedia Commons media index...</div>
-          ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
-              {wikimediaResults.map((m) => (
-                <div
-                  key={m.id}
-                  className="group relative rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] overflow-hidden flex flex-col hover:border-[var(--primary)] transition-all shadow-lg"
-                >
-                  <div className="relative aspect-[2/3] overflow-hidden bg-black">
-                    <img src={m.thumbnail} alt={m.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
-                    <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center space-x-2 p-2">
-                      <button
-                        type="button"
-                        onClick={() => setPlayingMovie(m)}
-                        className="p-3 rounded-full bg-[var(--primary)] text-black hover:scale-110 transition-transform shadow-lg"
-                        title="Watch Now"
-                      >
-                        <Play className="h-5 w-5 fill-black" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedMovie(m)}
-                        className="p-3 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-white hover:scale-110 transition-transform"
-                        title="Details"
-                      >
-                        <ExternalLink className="h-5 w-5" />
-                      </button>
-                    </div>
-                  </div>
-                  <div className="p-3 flex flex-col flex-1 justify-between">
-                    <div>
-                      <h4 className="font-display font-bold text-xs text-[var(--text-primary)] line-clamp-1">{m.title}</h4>
-                      <p className="text-[11px] text-[var(--text-secondary)] font-mono mt-0.5">Wikimedia Public Domain</p>
-                    </div>
-                    <span className="mt-2 inline-block px-2 py-0.5 rounded bg-sky-500/20 text-sky-400 font-mono text-[9px]">
-                      {m.sourceType}
-                    </span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Main Grid for Catalog / Watchlist / Favorites / History */}
-      {activeTab !== 'archive' && activeTab !== 'wikimedia' && (
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-5">
-          {filteredMovies.map((m) => {
-            const isWatchlisted = watchlist.includes(m.id);
-            const isFavorited = favorites.includes(m.id);
-            const prog = progressMap[m.id];
-
-            return (
-              <div
-                key={m.id}
-                className="group relative rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] overflow-hidden flex flex-col hover:border-[var(--primary)] transition-all shadow-xl"
-              >
-                <div className="relative aspect-[2/3] overflow-hidden bg-black">
-                  <img src={m.thumbnail} alt={m.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
-                  
-                  {/* Progress bar if watched partially */}
-                  {prog && (
-                    <div className="absolute bottom-0 left-0 right-0 h-1 bg-black/60">
-                      <div className="h-full bg-[var(--primary)]" style={{ width: '45%' }} />
-                    </div>
-                  )}
-
-                  <div className="absolute inset-0 bg-black/70 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center space-y-3 p-4">
-                    <button
-                      type="button"
-                      onClick={() => setPlayingMovie({ ...m, savedProgress: prog })}
-                      className="px-5 py-2.5 rounded-xl bg-[var(--primary)] text-black font-display font-bold text-xs flex items-center space-x-1.5 hover:scale-105 transition-transform shadow-lg"
-                    >
-                      <Play className="h-4 w-4 fill-black" />
-                      <span>Watch Now</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedMovie(m)}
-                      className="px-5 py-2.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[var(--text-primary)] font-display font-bold text-xs hover:bg-[var(--bg-surface-hover)] transition-all"
-                    >
-                      Details & Info
-                    </button>
-                  </div>
-
-                  {/* Top quick actions */}
-                  <div className="absolute top-2 right-2 flex items-center space-x-1">
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleToggleWatchlist(m.id);
-                      }}
-                      className={`p-1.5 rounded-lg border backdrop-blur-md transition-colors ${
-                        isWatchlisted
-                          ? 'bg-amber-500/20 border-amber-500/50 text-amber-400'
-                          : 'bg-black/40 border-white/10 text-white hover:text-amber-400'
-                      }`}
-                      title="Watchlist"
-                    >
-                      <Bookmark className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleToggleFavorite(m.id);
-                      }}
-                      className={`p-1.5 rounded-lg border backdrop-blur-md transition-colors ${
-                        isFavorited
-                          ? 'bg-rose-500/20 border-rose-500/50 text-rose-500'
-                          : 'bg-black/40 border-white/10 text-white hover:text-rose-500'
-                      }`}
-                      title="Favorite"
-                    >
-                      <Heart className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </div>
-
-                <div className="p-3.5 flex flex-col flex-1 justify-between space-y-2">
-                  <div>
-                    <h4 className="font-display font-bold text-xs text-[var(--text-primary)] line-clamp-1">{m.title}</h4>
-                    <div className="flex items-center space-x-2 mt-1 text-[11px] text-[var(--text-secondary)] font-mono">
-                      <span>{m.releaseYear}</span>
-                      <span>•</span>
-                      <span>{m.runtime}</span>
-                    </div>
-                  </div>
-                  <div className="flex items-center justify-between pt-1 border-t border-[var(--border-subtle)]">
-                    <span className="px-2 py-0.5 rounded bg-black/40 text-[var(--primary)] font-mono text-[9px]">
-                      {m.sourceType}
-                    </span>
-                    <span className="text-[10px] text-emerald-400 font-mono truncate max-w-[100px]">{m.licenseInfo}</span>
-                  </div>
-                </div>
-              </div>
             );
           })}
+        </nav>
+      </div>
+
+      {/* Sync status notice for guests */}
+      {!user && (activeTab === 'watchlist' || activeTab === 'favorites' || activeTab === 'history') && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
+          <div className="flex items-center gap-2">
+            <Info className="h-4 w-4 shrink-0" />
+            <span>Your watchlist and history are saved locally in this browser. Sign in to sync across sessions under your PixelRush account.</span>
+          </div>
+          {onOpenAuth && (
+            <button
+              type="button"
+              onClick={onOpenAuth}
+              className="rounded-lg bg-[var(--accent-secondary)] px-3 py-1.5 font-bold text-black hover:brightness-110 cursor-pointer"
+            >
+              Sign In
+            </button>
+          )}
         </div>
       )}
 
-      {filteredMovies.length === 0 && (
-        <div className="text-center py-16 bg-[var(--bg-surface)] rounded-2xl border border-[var(--border-subtle)] space-y-3">
-          <Film className="h-12 w-12 text-[var(--text-muted)] mx-auto" />
-          <h3 className="font-display font-bold text-base text-[var(--text-primary)]">No movies found</h3>
-          <p className="text-xs text-[var(--text-secondary)] max-w-sm mx-auto">
-            Try adjusting your search query or switching categories, or add custom movies in the admin panel.
-          </p>
-        </div>
-      )}
+      {/* BROWSE FREE CINEMA */}
+      {activeTab === 'browse' && (
+        <div className="space-y-8">
+          <MovieSearch
+            value={searchInput}
+            onChange={setSearchInput}
+            onSubmit={(q) => runUniversalSearch(q, { page: 1 })}
+            onSelectSuggestion={handleSelectSuggestion}
+            source={searchSource}
+            onSourceChange={setSearchSource}
+            genre={selectedGenre}
+            onGenreChange={setSelectedGenre}
+            genres={status.genres || []}
+            sortBy={sortBy}
+            onSortChange={setSortBy}
+            activeFilter={browseMode}
+            onFilterChange={(mode) => {
+              setBrowseMode(mode);
+              if (mode === 'all') setSelectedProvider('all');
+            }}
+            searchHistory={userState.searchHistory}
+            onRemoveHistoryTerm={removeSearchTerm}
+            onClearHistory={clearSearchHistory}
+            tmdbConfigured={status.tmdbConfigured}
+            isSearching={isSearching}
+          />
 
-      {/* Movie Details Modal */}
-      {selectedMovie && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
-          <div className="w-full max-w-3xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-2xl shadow-2xl overflow-hidden flex flex-col md:flex-row">
-            <div className="relative md:w-1/3 aspect-[2/3] md:aspect-auto bg-black">
-              <img src={selectedMovie.thumbnail} alt={selectedMovie.title} className="w-full h-full object-cover" />
-            </div>
-            <div className="p-6 md:w-2/3 flex flex-col justify-between space-y-4">
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="px-2.5 py-1 bg-[var(--primary)] text-black font-display font-bold text-xs rounded-md">
-                    {selectedMovie.category}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedMovie(null)}
-                    className="p-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] hover:bg-rose-600 transition-colors"
-                  >
-                    ✕
-                  </button>
-                </div>
+          <ProviderFilterBar
+            featuredProviders={providerCatalog.featured}
+            otherProviders={providerCatalog.otherProviders}
+            selectedProvider={selectedProvider}
+            onSelectProvider={(prov) => {
+              setSelectedProvider(prov);
+              setActiveSearchQuery('');
+              setSearchInput('');
+            }}
+            activeMode={browseMode}
+            onSelectMode={(mode) => {
+              setBrowseMode(mode);
+              if (mode === 'all') setSelectedProvider('all');
+            }}
+            region={region}
+            onRegionChange={setRegion}
+            tmdbConfigured={status.tmdbConfigured}
+          />
 
-                <h3 className="font-display font-extrabold text-2xl text-[var(--text-primary)]">{selectedMovie.title}</h3>
-
-                <div className="flex items-center space-x-3 text-xs text-[var(--text-secondary)] font-mono">
-                  <span>Release: {selectedMovie.releaseYear}</span>
-                  <span>•</span>
-                  <span>Runtime: {selectedMovie.runtime}</span>
-                  {selectedMovie.director && (
-                    <>
-                      <span>•</span>
-                      <span>Director: {selectedMovie.director}</span>
-                    </>
-                  )}
-                </div>
-
-                <p className="text-sm text-[var(--text-secondary)] leading-relaxed">{selectedMovie.description}</p>
-
-                <div className="flex flex-wrap gap-1.5 pt-2">
-                  {selectedMovie.genres?.map((g) => (
-                    <span key={g} className="px-2 py-0.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] font-mono text-[11px]">
-                      {g}
-                    </span>
-                  ))}
-                </div>
-
-                <div className="pt-2 border-t border-[var(--border-subtle)] space-y-1 text-xs font-mono text-[var(--text-muted)]">
-                  <div>Source: <span className="text-[var(--text-primary)]">{selectedMovie.sourceType}</span></div>
-                  <div>License & Rights: <span className="text-emerald-400">{selectedMovie.licenseInfo}</span></div>
-                </div>
+          {loading ? (
+            <div className="space-y-6">
+              <div className="h-80 w-full rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] animate-pulse" />
+              <div className="grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-6">
+                {[0, 1, 2, 3, 4, 5].map((i) => (
+                  <div key={i} className="aspect-[2/3] rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] animate-pulse" />
+                ))}
               </div>
-
-              <div className="flex items-center space-x-3 pt-4 border-t border-[var(--border-subtle)]">
+            </div>
+          ) : loadError ? (
+            <div className="rounded-2xl border border-rose-500/40 bg-rose-500/10 p-8 text-center space-y-2">
+              <p className="font-display text-base font-bold text-rose-200">Unable to load cinema catalog</p>
+              <p className="text-xs text-rose-300">{loadError}</p>
+            </div>
+          ) : activeSearchQuery ? (
+            /* Universal Free Search Results */
+            <div className="space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="font-display text-lg font-bold text-[var(--text-primary)]">
+                  Free Results for &ldquo;{activeSearchQuery}&rdquo;
+                </h2>
                 <button
                   type="button"
                   onClick={() => {
-                    const m = selectedMovie;
-                    setSelectedMovie(null);
-                    setPlayingMovie(m);
+                    setSearchInput('');
+                    setActiveSearchQuery('');
+                    setSearchResults([]);
+                    setSearchPeople([]);
                   }}
-                  className="flex-1 px-6 py-3 rounded-xl bg-[var(--primary)] text-black font-display font-bold text-xs flex items-center justify-center space-x-2 hover:brightness-110 transition-all shadow-lg"
+                  className="text-xs font-semibold text-[var(--accent-secondary)] hover:underline cursor-pointer"
                 >
-                  <Play className="h-4 w-4 fill-black" />
-                  <span>Watch Now</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleToggleWatchlist(selectedMovie.id)}
-                  className={`p-3 rounded-xl border transition-colors ${
-                    watchlist.includes(selectedMovie.id)
-                      ? 'bg-amber-500/20 border-amber-500/50 text-amber-400'
-                      : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-white'
-                  }`}
-                  title="Watchlist"
-                >
-                  <Bookmark className="h-5 w-5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleToggleFavorite(selectedMovie.id)}
-                  className={`p-3 rounded-xl border transition-colors ${
-                    favorites.includes(selectedMovie.id)
-                      ? 'bg-rose-500/20 border-rose-500/50 text-rose-500'
-                      : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-white'
-                  }`}
-                  title="Favorite"
-                >
-                  <Heart className="h-5 w-5" />
+                  Clear search
                 </button>
               </div>
+
+              {searchPeople.length > 0 && (
+                <div className="flex flex-wrap gap-3">
+                  {searchPeople.slice(0, 6).map((p) => (
+                    <div
+                      key={p.id}
+                      className="flex items-center gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-xs"
+                    >
+                      <div className="h-9 w-9 overflow-hidden rounded-full bg-black shrink-0">
+                        <CinemaImage src={p.profileUrl} alt={p.name} title={p.name} className="h-full w-full object-cover" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="font-bold text-[var(--text-primary)] truncate">{p.name}</div>
+                        <div className="text-[11px] text-[var(--text-muted)] truncate">{p.department}</div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {isSearching ? (
+                <div className="flex items-center justify-center gap-2 py-16 text-sm text-[var(--text-secondary)]">
+                  <Loader2 className="h-5 w-5 animate-spin text-[var(--accent-secondary)]" />
+                  Searching verified free sources...
+                </div>
+              ) : searchResults.length === 0 ? (
+                <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-12 text-center space-y-2">
+                  <Search className="mx-auto h-10 w-10 text-[var(--text-muted)]" />
+                  <h3 className="font-display text-base font-bold text-[var(--text-primary)]">No matching free titles found</h3>
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    Try another title, actor, director, or switch to the Internet Archive or Wikimedia Commons tabs.
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+                    {searchResults.map((movie) => (
+                      <MovieCard
+                        key={movie.id}
+                        movie={movie}
+                        isWatchlisted={userState.watchlist.includes(movie.id)}
+                        isFavorited={userState.favorites.includes(movie.id)}
+                        progressPercent={userState.progress[movie.id]?.percent || 0}
+                        onOpenDetails={handleOpenDetails}
+                        onWatch={handleWatch}
+                        onToggleWatchlist={toggleWatchlist}
+                        onToggleFavorite={toggleFavorite}
+                      />
+                    ))}
+                  </div>
+                  {searchTotalPages > 1 && (
+                    <div className="flex items-center justify-center gap-3 pt-4">
+                      <button
+                        type="button"
+                        disabled={searchPage <= 1}
+                        onClick={() => runUniversalSearch(activeSearchQuery, { page: searchPage - 1 })}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-xs font-bold text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
+                      >
+                        <ChevronLeft className="h-4 w-4" /> Prev
+                      </button>
+                      <span className="text-xs text-[var(--text-muted)] tabular-nums">
+                        Page {searchPage} of {searchTotalPages}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={searchPage >= searchTotalPages}
+                        onClick={() => runUniversalSearch(activeSearchQuery, { page: searchPage + 1 })}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-xs font-bold text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
+                      >
+                        Next <ChevronRight className="h-4 w-4" />
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
             </div>
-          </div>
+          ) : isProviderFilterActive ? (
+            /* Paginated Free Streaming Source / Category Filtered Grid */
+            <div className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="font-display text-xl font-bold text-[var(--text-primary)]">
+                  {(() => {
+                    const builtinNames = { archive: 'Internet Archive', wikimedia: 'Wikimedia Commons' };
+                    const matched =
+                      providerCatalog.featured?.find((p) => p.key === selectedProvider) ||
+                      providerCatalog.allProviders?.find((p) => p.key === selectedProvider);
+                    const pLabel = builtinNames[selectedProvider] || matched?.label || (selectedProvider !== 'all' ? selectedProvider.toUpperCase() : 'All Free Sources');
+                    const modeLabels = {
+                      playable: 'Free to Watch Inside PixelRush',
+                      public_domain: 'Public Domain Classics',
+                      ads: 'Free with Ads',
+                      movie: 'Free Movies',
+                      tv: 'Free TV Shows',
+                      documentaries: 'Free Documentaries',
+                      all: 'Free Titles',
+                    };
+                    const mLabel = modeLabels[browseMode] || 'Free Titles';
+                    return `${pLabel} · ${mLabel} (${region})`;
+                  })()}
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedProvider('all');
+                    setBrowseMode('all');
+                  }}
+                  className="text-xs font-semibold text-[var(--accent-secondary)] hover:underline cursor-pointer"
+                >
+                  Clear filters
+                </button>
+              </div>
+
+              {providerLoading ? (
+                <div className="flex items-center justify-center gap-2 py-16 text-sm text-[var(--text-secondary)]">
+                  <Loader2 className="h-5 w-5 animate-spin text-[var(--accent-secondary)]" />
+                  Loading verified free availability in {region}...
+                </div>
+              ) : providerError ? (
+                <div className="rounded-2xl border border-amber-500/35 bg-amber-500/10 p-8 text-center space-y-2">
+                  <p className="font-display text-sm font-bold text-amber-200">{providerError}</p>
+                </div>
+              ) : providerResults.length === 0 ? (
+                <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-10 text-center text-xs text-[var(--text-muted)]">
+                  No verified free titles found for this filter in {region}.
+                </div>
+              ) : (
+                <>
+                  <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+                    {providerResults.map((movie) => (
+                      <MovieCard
+                        key={movie.id}
+                        movie={movie}
+                        isWatchlisted={userState.watchlist.includes(movie.id)}
+                        isFavorited={userState.favorites.includes(movie.id)}
+                        progressPercent={userState.progress[movie.id]?.percent || 0}
+                        onOpenDetails={handleOpenDetails}
+                        onWatch={handleWatch}
+                        onToggleWatchlist={toggleWatchlist}
+                        onToggleFavorite={toggleFavorite}
+                      />
+                    ))}
+                  </div>
+                  {providerTotalPages > 1 && (
+                    <div className="flex items-center justify-center gap-3 pt-4">
+                      <button
+                        type="button"
+                        disabled={providerPage <= 1}
+                        onClick={() => loadProviderGrid({ page: providerPage - 1 })}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-xs font-bold text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
+                      >
+                        <ChevronLeft className="h-4 w-4" /> Prev
+                      </button>
+                      <span className="text-xs text-[var(--text-muted)] tabular-nums">
+                        Page {providerPage} of {providerTotalPages}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={providerPage >= providerTotalPages}
+                        onClick={() => loadProviderGrid({ page: providerPage + 1 })}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-xs font-bold text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
+                      >
+                        Next <ChevronRight className="h-4 w-4" />
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          ) : selectedGenre !== 'All' ? (
+            /* Filtered Genre Grid */
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="font-display text-xl font-bold text-[var(--text-primary)]">{selectedGenre}</h2>
+                <button
+                  type="button"
+                  onClick={() => setSelectedGenre('All')}
+                  className="text-xs font-semibold text-[var(--accent-secondary)] hover:underline cursor-pointer"
+                >
+                  Show all rows
+                </button>
+              </div>
+              {filteredCatalog.length === 0 ? (
+                <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-10 text-center text-xs text-[var(--text-muted)]">
+                  No titles found in {selectedGenre}. Try searching Internet Archive for more free films.
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+                  {filteredCatalog.map((movie) => (
+                    <MovieCard
+                      key={movie.id}
+                      movie={movie}
+                      isWatchlisted={userState.watchlist.includes(movie.id)}
+                      isFavorited={userState.favorites.includes(movie.id)}
+                      progressPercent={userState.progress[movie.id]?.percent || 0}
+                      onOpenDetails={handleOpenDetails}
+                      onWatch={handleWatch}
+                      onToggleWatchlist={toggleWatchlist}
+                      onToggleFavorite={toggleFavorite}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : (
+            /* Complete Free Cinema Homepage */
+            <div className="space-y-10">
+              {/* Featured Hero Banner */}
+              {featuredMovie && (
+                <section
+                  aria-label="Featured free film"
+                  className="relative overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-black min-h-[340px] sm:min-h-[420px] flex items-end"
+                >
+                  <CinemaImage
+                    src={featuredMovie.banner || featuredMovie.thumbnail}
+                    alt={featuredMovie.title}
+                    title={featuredMovie.title}
+                    loading="eager"
+                    className="absolute inset-0 h-full w-full object-cover opacity-70"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-black via-black/60 to-black/15" />
+                  <div className="absolute inset-0 bg-gradient-to-r from-black/90 via-black/50 to-transparent" />
+
+                  <div className="relative z-10 max-w-2xl space-y-3 p-6 sm:p-10 md:p-12">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-medium text-[var(--text-secondary)]">
+                      <span className="font-bold text-[var(--accent-secondary)]">Featured Free Pick</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="tabular-nums">{getMediaMetaLine(featuredMovie)}</span>
+                      {Number(featuredMovie.rating) > 0 && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="inline-flex items-center gap-1 text-amber-300 tabular-nums">
+                            <Star className="h-3.5 w-3.5 fill-amber-300" />
+                            {Number(featuredMovie.rating).toFixed(1)}
+                          </span>
+                        </>
+                      )}
+                      <span aria-hidden="true">·</span>
+                      <span className="inline-flex items-center gap-1 text-emerald-300">
+                        <ShieldCheck className="h-3.5 w-3.5" />
+                        {featuredMovie.licenseInfo}
+                      </span>
+                    </div>
+
+                    <h2 className="font-display text-3xl sm:text-5xl font-extrabold tracking-tight text-white text-balance">
+                      {featuredMovie.title}
+                    </h2>
+
+                    <p className="text-sm leading-relaxed text-[var(--text-secondary)] line-clamp-3">
+                      {featuredMovie.description}
+                    </p>
+
+                    <div className="flex flex-wrap items-center gap-3 pt-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          canPlayMovie(featuredMovie) ? handleWatch(featuredMovie) : handleOpenDetails(featuredMovie)
+                        }
+                        className="pr-glow-btn inline-flex items-center gap-2 rounded-xl px-6 py-3 text-sm font-extrabold tracking-wide cursor-pointer whitespace-nowrap"
+                      >
+                        <Play className="h-4 w-4 fill-current" />
+                        WATCH FREE
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenDetails(featuredMovie)}
+                        className="rounded-xl border border-white/25 bg-black/55 px-5 py-3 text-sm font-bold text-white backdrop-blur-sm hover:bg-black/80 cursor-pointer whitespace-nowrap"
+                      >
+                        More Details
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleWatchlist(featuredMovie)}
+                        aria-label="Toggle watchlist"
+                        className={`inline-flex h-11 w-11 items-center justify-center rounded-xl border backdrop-blur-sm transition-colors cursor-pointer ${
+                          userState.watchlist.includes(featuredMovie.id)
+                            ? 'border-amber-400/70 bg-amber-500/25 text-amber-300'
+                            : 'border-white/20 bg-black/55 text-white hover:border-amber-400/60'
+                        }`}
+                      >
+                        <Bookmark className={`h-5 w-5 ${userState.watchlist.includes(featuredMovie.id) ? 'fill-current' : ''}`} />
+                      </button>
+                    </div>
+                  </div>
+                </section>
+              )}
+
+              {/* Continue Watching */}
+              {continueWatching.length > 0 && (
+                <MovieRow
+                  title="Continue Watching"
+                  subtitle="Pick up right where you left off"
+                  variant="wide"
+                  movies={continueWatching}
+                  watchlist={userState.watchlist}
+                  favorites={userState.favorites}
+                  progressMap={userState.progress}
+                  onOpenDetails={handleOpenDetails}
+                  onWatch={handleWatch}
+                  onToggleWatchlist={toggleWatchlist}
+                  onToggleFavorite={toggleFavorite}
+                />
+              )}
+
+              {/* Watchlist */}
+              {watchlistItems.length > 0 && (
+                <MovieRow
+                  title="Watchlist"
+                  subtitle="Your saved free movies and classics"
+                  movies={watchlistItems.slice(0, 18)}
+                  watchlist={userState.watchlist}
+                  favorites={userState.favorites}
+                  progressMap={userState.progress}
+                  onOpenDetails={handleOpenDetails}
+                  onWatch={handleWatch}
+                  onToggleWatchlist={toggleWatchlist}
+                  onToggleFavorite={toggleFavorite}
+                  onSeeAll={() => {
+                    setActiveTab('watchlist');
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                />
+              )}
+
+              {/* Recently Watched */}
+              {historyItems.length > 0 && (
+                <MovieRow
+                  title="Recently Watched"
+                  subtitle="Jump back into films you recently opened"
+                  movies={historyItems.slice(0, 12)}
+                  watchlist={userState.watchlist}
+                  favorites={userState.favorites}
+                  progressMap={userState.progress}
+                  onOpenDetails={handleOpenDetails}
+                  onWatch={handleWatch}
+                  onToggleWatchlist={toggleWatchlist}
+                  onToggleFavorite={toggleFavorite}
+                  onSeeAll={() => {
+                    setActiveTab('history');
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                />
+              )}
+
+              {/* Recommended For You */}
+              {effectiveRecommendations.length > 0 && (
+                <MovieRow
+                  title="Recommended For You"
+                  subtitle="Free picks matched to your watchlist, favorites, and viewing history"
+                  movies={effectiveRecommendations}
+                  watchlist={userState.watchlist}
+                  favorites={userState.favorites}
+                  progressMap={userState.progress}
+                  onOpenDetails={handleOpenDetails}
+                  onWatch={handleWatch}
+                  onToggleWatchlist={toggleWatchlist}
+                  onToggleFavorite={toggleFavorite}
+                />
+              )}
+
+              {/* All 12 Free Cinema Homepage Rows */}
+              {FREE_HOME_SECTIONS.map((section) => {
+                const rowItems = getFreeSectionItems(section);
+                if (rowItems.length === 0) return null;
+                return (
+                  <MovieRow
+                    key={section.id}
+                    title={section.title}
+                    subtitle={section.subtitle}
+                    movies={rowItems}
+                    watchlist={userState.watchlist}
+                    favorites={userState.favorites}
+                    progressMap={userState.progress}
+                    onOpenDetails={handleOpenDetails}
+                    onWatch={handleWatch}
+                    onToggleWatchlist={toggleWatchlist}
+                    onToggleFavorite={toggleFavorite}
+                    onSeeAll={() => {
+                      if (section.kind === 'public_domain') {
+                        setSelectedProvider('archive');
+                        setBrowseMode('public_domain');
+                      } else if (section.mode) {
+                        setSelectedProvider('all');
+                        setBrowseMode(section.mode);
+                      } else if (section.genre) {
+                        setSelectedGenre(section.genre);
+                      } else {
+                        setSelectedProvider('all');
+                        setBrowseMode('playable');
+                      }
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                  />
+                );
+              })}
+
+              {/* TMDB & JustWatch attribution footer */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-5 py-3.5 text-[11px] text-[var(--text-muted)]">
+                <span>
+                  Metadata &amp; artwork powered by TMDB and Internet Archive / Wikimedia Commons. Free streaming availability provided by JustWatch.
+                </span>
+                <span>
+                  100% Free &amp; Legal Streaming — PixelRush never hosts or links to copyrighted pirate streams or paid paywalls.
+                </span>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
-      {/* Video Player Modal */}
-      {playingMovie && (
-        <CinemaPlayer
-          movie={playingMovie}
-          onClose={() => setPlayingMovie(null)}
-          onProgressUpdate={handleProgressUpdate}
-          onToggleWatchlist={() => handleToggleWatchlist(playingMovie.id)}
-          onToggleFavorite={() => handleToggleFavorite(playingMovie.id)}
-          isWatchlisted={watchlist.includes(playingMovie.id)}
-          isFavorited={favorites.includes(playingMovie.id)}
+      {/* WATCHLIST / FAVORITES / HISTORY */}
+      {(activeTab === 'watchlist' || activeTab === 'favorites' || activeTab === 'history') && (() => {
+        const list =
+          activeTab === 'watchlist'
+            ? watchlistItems
+            : activeTab === 'favorites'
+              ? favoriteItems
+              : historyItems;
+        const heading =
+          activeTab === 'watchlist'
+            ? 'Your Watchlist'
+            : activeTab === 'favorites'
+              ? 'Your Favorites'
+              : 'Recently Watched';
+        const emptyIcon =
+          activeTab === 'watchlist' ? Bookmark : activeTab === 'favorites' ? Heart : Clock;
+        const EmptyIcon = emptyIcon;
+
+        return (
+          <section className="space-y-5">
+            <h2 className="font-display text-xl font-bold text-[var(--text-primary)]">{heading}</h2>
+            {list.length === 0 ? (
+              <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-12 text-center space-y-2">
+                <EmptyIcon className="mx-auto h-10 w-10 text-[var(--text-muted)]" />
+                <h3 className="font-display text-base font-bold text-[var(--text-primary)]">Nothing here yet</h3>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  Browse Free Cinema to save movies and classics to your account.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('browse')}
+                  className="pr-glow-btn mt-3 rounded-xl px-5 py-2.5 text-xs font-bold cursor-pointer"
+                >
+                  Browse Free Cinema
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+                {list.map((movie) => (
+                  <MovieCard
+                    key={movie.id}
+                    movie={movie}
+                    isWatchlisted={userState.watchlist.includes(movie.id)}
+                    isFavorited={userState.favorites.includes(movie.id)}
+                    progressPercent={userState.progress[movie.id]?.percent || 0}
+                    onOpenDetails={handleOpenDetails}
+                    onWatch={handleWatch}
+                    onToggleWatchlist={toggleWatchlist}
+                    onToggleFavorite={toggleFavorite}
+                  />
+                ))}
+              </div>
+            )}
+          </section>
+        );
+      })()}
+
+      {/* INTERNET ARCHIVE SEARCH */}
+      {activeTab === 'archive' && (
+        <section className="space-y-6">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              loadArchive(archiveInput, 1);
+            }}
+            className="flex flex-col gap-2.5 sm:flex-row"
+          >
+            <input
+              type="search"
+              value={archiveInput}
+              onChange={(e) => setArchiveInput(e.target.value)}
+              placeholder="Search public-domain & CC films on Internet Archive..."
+              className="flex-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-secondary)] focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={archiveLoading}
+              className="pr-glow-btn inline-flex items-center justify-center gap-2 rounded-xl px-5 py-3 text-xs font-bold cursor-pointer disabled:opacity-50"
+            >
+              {archiveLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
+              Search Archive
+            </button>
+          </form>
+
+          {archiveError && (
+            <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-4 text-xs text-rose-300">
+              {archiveError}
+            </div>
+          )}
+
+          {archiveLoading ? (
+            <div className="flex items-center justify-center gap-2 py-16 text-xs text-[var(--text-secondary)]">
+              <Loader2 className="h-5 w-5 animate-spin text-[var(--accent-secondary)]" />
+              Checking Internet Archive licenses, MIME types, and playable MP4/WebM files...
+            </div>
+          ) : archiveResults.length === 0 ? (
+            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-10 text-center text-xs text-[var(--text-muted)]">
+              No verified public-domain or open-licensed films found for &ldquo;{archiveInput}&rdquo;.
+            </div>
+          ) : (
+            <>
+              <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+                {archiveResults.map((movie) => (
+                  <MovieCard
+                    key={movie.id}
+                    movie={movie}
+                    isWatchlisted={userState.watchlist.includes(movie.id)}
+                    isFavorited={userState.favorites.includes(movie.id)}
+                    progressPercent={userState.progress[movie.id]?.percent || 0}
+                    onOpenDetails={handleOpenDetails}
+                    onWatch={handleWatch}
+                    onToggleWatchlist={toggleWatchlist}
+                    onToggleFavorite={toggleFavorite}
+                  />
+                ))}
+              </div>
+              {archiveTotalPages > 1 && (
+                <div className="flex items-center justify-center gap-3 pt-2">
+                  <button
+                    type="button"
+                    disabled={archivePage <= 1}
+                    onClick={() => loadArchive(archiveInput, archivePage - 1)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-xs font-bold text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
+                  >
+                    <ChevronLeft className="h-4 w-4" /> Prev
+                  </button>
+                  <span className="text-xs text-[var(--text-muted)] tabular-nums">
+                    Page {archivePage} of {archiveTotalPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={archivePage >= archiveTotalPages}
+                    onClick={() => loadArchive(archiveInput, archivePage + 1)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-xs font-bold text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
+                  >
+                    Next <ChevronRight className="h-4 w-4" />
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+        </section>
+      )}
+
+      {/* WIKIMEDIA COMMONS */}
+      {activeTab === 'wikimedia' && (
+        <section className="space-y-6">
+          <div className="flex flex-col gap-3 sm:flex-row">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                loadWikimedia(wikiInput);
+              }}
+              className="flex flex-1 gap-2.5"
+            >
+              <input
+                type="search"
+                value={wikiInput}
+                onChange={(e) => setWikiInput(e.target.value)}
+                placeholder="Search public-domain videos on Wikimedia Commons (leave blank for featured)..."
+                className="flex-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-secondary)] focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={wikiLoading}
+                className="pr-glow-btn inline-flex items-center gap-2 rounded-xl px-5 py-3 text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                <Search className="h-4 w-4" />
+                Search
+              </button>
+            </form>
+            <button
+              type="button"
+              onClick={() => loadWikimedia(wikiInput)}
+              disabled={wikiLoading}
+              className="inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3 text-xs font-bold text-[var(--text-primary)] hover:border-[var(--accent-secondary)] cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCcw className={`h-4 w-4 ${wikiLoading ? 'animate-spin' : ''}`} />
+              Refresh
+            </button>
+          </div>
+
+          {wikiError && (
+            <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-4 text-xs text-rose-300">
+              {wikiError}
+            </div>
+          )}
+
+          {wikiLoading ? (
+            <div className="flex items-center justify-center gap-2 py-16 text-xs text-[var(--text-secondary)]">
+              <Loader2 className="h-5 w-5 animate-spin text-[var(--accent-secondary)]" />
+              Loading freely licensed films from Wikimedia Commons...
+            </div>
+          ) : wikiResults.length === 0 ? (
+            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-10 text-center text-xs text-[var(--text-muted)]">
+              <Film className="mx-auto mb-2 h-8 w-8 opacity-60" />
+              No compatible WebM/MP4 public-domain films matched that query.
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+              {wikiResults.map((movie) => (
+                <MovieCard
+                  key={movie.id}
+                  movie={movie}
+                  isWatchlisted={userState.watchlist.includes(movie.id)}
+                  isFavorited={userState.favorites.includes(movie.id)}
+                  progressPercent={userState.progress[movie.id]?.percent || 0}
+                  onOpenDetails={handleOpenDetails}
+                  onWatch={handleWatch}
+                  onToggleWatchlist={toggleWatchlist}
+                  onToggleFavorite={toggleFavorite}
+                />
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* ADMIN MANAGEMENT PANEL (Staff only) */}
+      {activeTab === 'admin' && isStaff && (
+        <CinemaAdminPanel
+          movies={movies}
+          token={token}
+          onMoviesChanged={setMovies}
         />
       )}
 
-      {/* Admin Management Modal */}
-      <CinemaAdminModal
-        isOpen={showAdminModal}
-        onClose={() => setShowAdminModal(false)}
-        movies={movies}
-        onAddMovie={handleAddCustomMovie}
-        onUpdateMovie={handleUpdateMovie}
-        onDeleteMovie={handleDeleteMovie}
-      />
+      {/* Built-in Unified PixelRush Video & Trailer Player */}
+      {playingMovie && (
+        <MoviePlayer
+          movie={playingMovie}
+          mode={playingMode}
+          initialProgress={userState.progress[playingMovie.id]?.currentTime || 0}
+          isWatchlisted={userState.watchlist.includes(playingMovie.id)}
+          isFavorited={userState.favorites.includes(playingMovie.id)}
+          onClose={() => setPlayingMovie(null)}
+          onProgressUpdate={recordProgress}
+          onToggleWatchlist={toggleWatchlist}
+          onToggleFavorite={toggleFavorite}
+        />
+      )}
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Gamepad2 } from 'lucide-react';
+import { resolveAppUrl } from '../utils/assetUrl.js';
 function SkyHopperPoster() {
     return (<svg viewBox="0 0 640 360" className="h-full w-full block" role="img" aria-label="Sky Hopper poster">
       <rect width="640" height="360" fill="#dcebf5"/>
@@ -549,6 +550,6 @@ export function GameCover({ thumbnail, title, accent, className = '' }) {
       </div>);
     }
     return (<div className={`overflow-hidden bg-[#160f26] ${className}`}>
-      <img src={thumbnail} alt={`${title} game cover`} referrerPolicy="no-referrer" onError={() => setImgFailed(true)} className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03]"/>
+      <img src={resolveAppUrl(thumbnail)} alt={`${title} game cover`} referrerPolicy="no-referrer" onError={() => setImgFailed(true)} className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03]"/>
     </div>);
 }

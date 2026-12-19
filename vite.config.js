@@ -7,9 +7,9 @@ import { defineConfig } from 'vite';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-export default defineConfig(() => {
+export default defineConfig(({ command }) => {
     return {
-        base: './',
+        base: process.env.VITE_BASE || (command === 'build' ? '/PixelRushWeb/' : '/'),
         plugins: [
             react(),
             tailwindcss(),

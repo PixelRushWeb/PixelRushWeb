@@ -483,6 +483,7 @@ export function createExtendedStore(deps) {
             ux.dailyPlaysCount += 1;
             const xpRes = awardXp(user, 25);
             awardCoins(user, 10, 'Played a game', 'System');
+            pushNotification(user.id, 'economy', '+25 XP & +10 RushCoins', 'Reward earned for playing a game!');
             if (ux.gamesPlayed >= 10)
                 grantBadge(user.id, 'gamer-10');
             saveExt();
@@ -508,6 +509,12 @@ export function createExtendedStore(deps) {
             const xpBonus = Math.min(250, 50 + ux.loginStreak * 10);
             awardCoins(user, coinBonus, `Daily login streak (Day ${ux.loginStreak})`, 'System');
             const xpRes = awardXp(user, xpBonus);
+            pushNotification(
+                user.id,
+                'economy',
+                `Daily Reward: +${coinBonus} RC & +${xpBonus} XP`,
+                `Day ${ux.loginStreak} login streak bonus claimed!`,
+            );
             if (ux.loginStreak >= 3)
                 grantBadge(user.id, 'streak-3');
             if (ux.loginStreak >= 7)
@@ -576,6 +583,12 @@ export function createExtendedStore(deps) {
             ux.dailyClaims[def.id] = today;
             awardCoins(user, def.coinReward, `Challenge: ${def.title}`, 'System');
             awardXp(user, def.xpReward);
+            pushNotification(
+                user.id,
+                'economy',
+                `Challenge Reward: +${def.coinReward} RC & +${def.xpReward} XP`,
+                def.title,
+            );
             saveExt();
             res.json({ user: enrichPublicUser(deps.toPublicUser(user), user.id), def });
         });
@@ -834,6 +847,21 @@ export function createExtendedStore(deps) {
             saveExt();
             res.json({ ok: true });
         });
+        app.post('/api/notifications/:id/read', deps.requireAuth, (req, res) => {
+            const user = getUser(req);
+            const note = getUserExt(user.id).notifications.find((n) => n.id === req.params.id);
+            if (note) {
+                note.read = true;
+                saveExt();
+            }
+            res.json({ ok: true });
+        });
+        app.delete('/api/notifications', deps.requireAuth, (req, res) => {
+            const user = getUser(req);
+            getUserExt(user.id).notifications = [];
+            saveExt();
+            res.json({ ok: true });
+        });
         // === SECURITY: 2FA, EMAIL VERIFICATION, LOGIN HISTORY & SESSIONS ===
         app.get('/api/security/overview', deps.requireAuth, (req, res) => {
             const user = getUser(req);
@@ -954,6 +982,7 @@ export function createExtendedStore(deps) {
             };
             ext.forums.unshift(post);
             awardXp(user, 20);
+            pushNotification(user.id, 'xp', '+20 XP Earned', `Thanks for posting "${title}" in the Community Forum!`);
             grantBadge(user.id, 'social-star');
             saveExt();
             res.json({ post });
@@ -1039,6 +1068,7 @@ export function createExtendedStore(deps) {
             };
             ext.reviews.unshift(review);
             awardXp(user, 15);
+            pushNotification(user.id, 'xp', '+15 XP Earned', 'Thanks for submitting a game review!');
             grantBadge(user.id, 'reviewer');
             saveExt();
             res.json({ review });
@@ -1122,6 +1152,9 @@ export function createExtendedStore(deps) {
             };
             ext.tournaments.unshift(t);
             deps.recordModLog(actor.username, 'tournament_created', title, `${gameTitle} · ${prizeCoins} RC prize`);
+            for (const u of deps.getUsers()) {
+                pushNotification(u.id, 'announcement', `New Tournament: ${title}`, `${gameTitle} · ${prizeCoins} RushCoins prize pool. Sign up now!`);
+            }
             saveExt();
             res.json({ tournament: t });
         });
@@ -1143,6 +1176,12 @@ export function createExtendedStore(deps) {
                 });
             }
             t.status = 'Active';
+            for (const name of t.participants) {
+                const u = deps.getUsers().find((x) => x.usernameLower === String(name).toLowerCase());
+                if (u) {
+                    pushNotification(u.id, 'announcement', `Tournament Started: ${t.title}`, 'Matches are live! Check the Community tab.');
+                }
+            }
             saveExt();
             res.json({ tournament: t });
         });
@@ -1159,6 +1198,7 @@ export function createExtendedStore(deps) {
             const u = deps.getUsers().find((x) => x.usernameLower === winnerName.toLowerCase());
             if (u) {
                 awardCoins(u, t.prizeCoins, `Won tournament: ${t.title}`, actor.username);
+                pushNotification(u.id, 'economy', `Tournament Winner: +${t.prizeCoins} RC`, `Congratulations on winning ${t.title}!`);
                 grantBadge(u.id, 'champ');
             }
             deps.recordModLog(actor.username, 'tournament_winner', t.title, winnerName);
@@ -1378,11 +1418,12 @@ export function createExtendedStore(deps) {
                 }
                 targetUser.activeTagId = 'mod';
                 deps.saveState();
-                deps.sendDm('System', targetUser.username, 'Congratulations! Your staff application has been ACCEPTED. You have been promoted to Moderator.');
-                pushNotification(targetUser.id, 'announcement', 'Staff Application Accepted!', 'You have been promoted to Moderator.');
+                deps.broadcastToUser(targetUser.id, { type: 'user:update', user: deps.toPublicUser(targetUser) });
+                deps.sendDm('PixelRush', targetUser.username, 'Congratulations! Your staff application has been ACCEPTED. You have been promoted to Moderator!', { notify: false });
+                pushNotification(targetUser.id, 'announcement', 'Staff Application Accepted!', 'Check your PixelRush DM — you have been promoted to Moderator.');
             } else if (action === 'deny' && targetUser) {
-                deps.sendDm('System', targetUser.username, 'Your staff application has been reviewed and declined at this time. Thank you for your interest in PixelRush staff!');
-                pushNotification(targetUser.id, 'announcement', 'Staff Application Update', 'Your staff application was declined at this time.');
+                deps.sendDm('PixelRush', targetUser.username, 'Your staff application has been reviewed and declined at this time. Thank you for your interest in PixelRush staff!', { notify: false });
+                pushNotification(targetUser.id, 'announcement', 'Staff Application Update', 'Check your PixelRush DM for an update on your application.');
             }
 
             deps.recordModLog(actor.username, 'staff_app_reviewed', appItem.username, `${appItem.status} by ${actor.username}`);

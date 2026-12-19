@@ -19,6 +19,8 @@
   --accent-secondary: #f59e0b;
   --accent-holly: #10b981;
   --accent-contrast: #ffffff;
+  --primary: #f59e0b;
+  --primary-hover: #d97706;
 }
 
 html,
@@ -46,6 +48,14 @@ body {
 }
 ::-webkit-scrollbar-thumb:hover {
   background: var(--accent-primary);
+}
+
+.scrollbar-none {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
 }
 
 .pr-glow-btn {

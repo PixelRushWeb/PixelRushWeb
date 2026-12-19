@@ -3,6 +3,7 @@ import { Ban, Calendar, Clock, Crown, Lock, Megaphone, RotateCcw, Shield, Trash2
 import { canAssignRole, formatRemainingDuration, isBanActive, isMuteActive, } from '../utils/pixelrushLogic';
 import { AvatarBadge } from './AvatarBadge';
 import { StaffCommandCenter } from './StaffCommandCenter';
+import { MusicAdminManager } from './music/MusicAdminManager';
 export function AdminPanelView({ user, token, onTagsUpdated, onBroadcastUpdated, onMaintenanceUpdated, onOpenAuth, }) {
     const [users, setUsers] = useState([]);
     const [tags, setTags] = useState([]);
@@ -990,5 +991,6 @@ export function AdminPanelView({ user, token, onTagsUpdated, onBroadcastUpdated,
             </div>
           </form>
         </div>)}
+      <MusicAdminManager token={token} />
     </section>);
 }
